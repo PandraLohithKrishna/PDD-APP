@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 import 'admin_dashboard_screen.dart';
 import 'dashboard_screen.dart';
 import 'documents_screen.dart';
@@ -40,6 +42,40 @@ class _MainScaffoldState extends State<MainScaffold> {
     if (index >= 0 && index < 6) {
       setState(() => _currentIndex = index);
     }
+  }
+
+  void _showDebugSheet() {
+    if (kReleaseMode) return;
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (_) => const Padding(
+        padding: EdgeInsets.fromLTRB(20, 20, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Developer API Diagnostic',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            SizedBox(height: 6),
+            Text(
+              'Only shown in debug builds. Release APKs always use HTTPS production.',
+              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+            ),
+            SizedBox(height: 12),
+            DebugConnectionDiagnostic(),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -95,7 +131,7 @@ class _MainScaffoldState extends State<MainScaffold> {
         (widget.user['activeVehicle']?.toString().trim().isNotEmpty ?? false)
             ? widget.user['activeVehicle'].toString().trim().toUpperCase()
             : 'NO_VEHICLE';
-    final driverName = widget.user['name']?.toString() ?? 'Driver';
+    final driverName = widget.user['name']?.toString() ?? 'Registered Driver';
     final userScope = widget.user['id'] != null
         ? 'driver:${widget.user['id']}'
         : 'vehicle:$activeVehicle';
@@ -104,38 +140,55 @@ class _MainScaffoldState extends State<MainScaffold> {
       DashboardScreen(
         vehicleNo: activeVehicle,
         onNavigateTab: _switchTab,
+        onSessionExpired: widget.onLogout,
       ),
-      RoutePlannerScreen(vehicleNo: activeVehicle),
-      DocumentsScreen(vehicleNo: activeVehicle, userScope: userScope),
-      WalletScreen(vehicleNo: activeVehicle),
-      QRScannerScreen(vehicleNo: activeVehicle),
-      TransitHistoryScreen(vehicleNo: activeVehicle),
+      RoutePlannerScreen(
+        vehicleNo: activeVehicle,
+        onTripLogged: () => _switchTab(5),
+      ),
+      DocumentsScreen(
+        vehicleNo: activeVehicle,
+        userScope: userScope,
+        onSessionExpired: widget.onLogout,
+      ),
+      WalletScreen(
+        vehicleNo: activeVehicle,
+        onSessionExpired: widget.onLogout,
+      ),
+      QRScannerScreen(
+        vehicleNo: activeVehicle,
+      ),
+      TransitHistoryScreen(
+        vehicleNo: activeVehicle,
+        onNewDispatch: () => _switchTab(1),
+        onSessionExpired: widget.onLogout,
+      ),
     ];
 
     return Scaffold(
       backgroundColor: AppTheme.background,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: AppTheme.surfaceColor,
+        surfaceTintColor: Colors.transparent,
         elevation: 0,
         titleSpacing: 16,
         title: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(6),
+              padding: const EdgeInsets.all(7),
               decoration: BoxDecoration(
-                color: AppTheme.primary,
-                borderRadius: BorderRadius.circular(10),
+                color: AppTheme.primaryDark,
+                borderRadius: BorderRadius.circular(8),
               ),
               child: const Icon(
                 LucideIcons.shield,
                 color: Colors.white,
-                size: 18,
+                size: 16,
               ),
             ),
             const SizedBox(width: 10),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Row(
                 children: [
                   const Text(
                     'BorderPass',
@@ -145,13 +198,41 @@ class _MainScaffoldState extends State<MainScaffold> {
                       color: AppTheme.textPrimary,
                     ),
                   ),
-                  Text(
-                    '$activeVehicle • $driverName',
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textSecondary,
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.surfaceSubtle,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: AppTheme.borderColor),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            LucideIcons.truck,
+                            size: 12,
+                            color: AppTheme.primary,
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              '$activeVehicle • $driverName',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'monospace',
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -160,10 +241,20 @@ class _MainScaffoldState extends State<MainScaffold> {
           ],
         ),
         actions: [
+          if (!kReleaseMode)
+            IconButton(
+              icon: const Icon(
+                LucideIcons.terminal,
+                size: 18,
+                color: AppTheme.primary,
+              ),
+              tooltip: 'Debug API Diagnostic',
+              onPressed: _showDebugSheet,
+            ),
           IconButton(
             icon: const Icon(
               LucideIcons.logOut,
-              size: 20,
+              size: 19,
               color: AppTheme.textSecondary,
             ),
             tooltip: 'Sign Out',
@@ -193,35 +284,35 @@ class _MainScaffoldState extends State<MainScaffold> {
           backgroundColor: Colors.white,
           selectedItemColor: AppTheme.primary,
           unselectedItemColor: AppTheme.textSecondary,
-          selectedFontSize: 10,
+          selectedFontSize: 10.5,
           unselectedFontSize: 10,
           selectedLabelStyle: const TextStyle(fontWeight: FontWeight.w700),
           unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w500),
           elevation: 0,
           items: const [
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.layoutDashboard, size: 20),
-              label: 'Home',
+              icon: Icon(LucideIcons.layoutDashboard, size: 19),
+              label: 'Command',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.map, size: 20),
+              icon: Icon(LucideIcons.navigation, size: 19),
               label: 'Route',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.fileText, size: 20),
-              label: 'Docs',
+              icon: Icon(LucideIcons.fileCheck, size: 19),
+              label: 'Locker',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.wallet, size: 20),
+              icon: Icon(LucideIcons.wallet, size: 19),
               label: 'Wallet',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.qrCode, size: 20),
-              label: 'Verify',
+              icon: Icon(LucideIcons.qrCode, size: 19),
+              label: 'Pass',
             ),
             BottomNavigationBarItem(
-              icon: Icon(LucideIcons.history, size: 20),
-              label: 'History',
+              icon: Icon(LucideIcons.history, size: 19),
+              label: 'Ledger',
             ),
           ],
         ),

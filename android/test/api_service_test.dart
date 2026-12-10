@@ -347,6 +347,65 @@ void main() {
       );
       expect(replay['status'], 'error');
       expect(replay['statusCode'], 409);
+      expect(replay['errorType'], 'server');
+    });
+
+    test('extractDocumentDates surfaces supported=false cleanly for images',
+        () async {
+      ApiService.setClientForTesting(
+        MockClient.streaming((request, bodyStream) async {
+          expect(request.url.path.endsWith('/documents/extract-dates'), isTrue);
+          return http.StreamedResponse(
+            Stream.value(
+              utf8.encode(
+                jsonEncode({
+                  'status': 'success',
+                  'supported': false,
+                  'extractor': 'none',
+                  'fromDate': null,
+                  'toDate': null,
+                  'documentStatus': null,
+                  'message': 'Digital text PDFs only.',
+                }),
+              ),
+            ),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+
+      final res = await ApiService.extractDocumentDates(
+        fileBytes: [0xFF, 0xD8, 0xFF],
+        fileName: 'scan.jpg',
+      );
+      expect(res['status'], 'success');
+      expect(res['supported'], isFalse);
+      expect(res['toDate'], isNull);
+    });
+
+    test('checkBackendHealth distinguishes reachable vs unreachable cleanly',
+        () async {
+      ApiService.setClientForTesting(
+        MockClient((request) async {
+          expect(request.url.path.endsWith('/health'), isTrue);
+          return http.Response(
+            jsonEncode({'status': 'ok', 'database': 'connected'}),
+            200,
+          );
+        }),
+      );
+
+      final okRes = await ApiService.checkBackendHealth();
+      expect(okRes['reachable'], isTrue);
+      expect(okRes['database'], 'connected');
+
+      ApiService.setClientForTesting(
+        MockClient((_) async => throw Exception('Socket refused')),
+      );
+      final failRes = await ApiService.checkBackendHealth();
+      expect(failRes['reachable'], isFalse);
+      expect(failRes['database'], 'unreachable');
     });
   });
 }

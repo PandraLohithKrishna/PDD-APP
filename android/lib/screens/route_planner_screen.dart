@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class RoutePlannerScreen extends StatefulWidget {
   final String vehicleNo;
+  final VoidCallback? onTripLogged;
 
-  const RoutePlannerScreen({super.key, required this.vehicleNo});
+  const RoutePlannerScreen({
+    super.key,
+    required this.vehicleNo,
+    this.onTripLogged,
+  });
 
   static const List<String> supportedStates = [
     'Andhra Pradesh',
@@ -48,7 +54,7 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
   String destState = 'Maharashtra';
   bool loading = false;
   bool savingTrip = false;
-  String? errorMessage;
+  Map<String, dynamic>? errorResponse;
   Map<String, dynamic>? routeData;
 
   @override
@@ -58,9 +64,22 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
   }
 
   Future<void> _analyze() async {
+    if (startState == destState) {
+      setState(() {
+        routeData = null;
+        errorResponse = {
+          'status': 'error',
+          'offline': false,
+          'message':
+              'Please select two distinct states for interstate commercial transit.',
+        };
+      });
+      return;
+    }
+
     setState(() {
       loading = true;
-      errorMessage = null;
+      errorResponse = null;
     });
 
     final res = await ApiService.analyzeRoute(
@@ -78,8 +97,7 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
     } else {
       setState(() {
         routeData = null;
-        errorMessage =
-            res['message']?.toString() ?? 'Failed to analyze corridor route.';
+        errorResponse = res;
         loading = false;
       });
     }
@@ -100,53 +118,102 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
       SnackBar(
         content: Text(
           ok
-              ? 'Trip logged: ${res['message'] ?? '$startState -> $destState'} (Tax: ₹${res['total_tax'] ?? routeData?['total_tax'] ?? 0})'
+              ? 'Interstate Corridor Dispatched! Logged Tax: ₹${res['total_tax'] ?? routeData?['total_tax'] ?? 0}'
               : (res['message']?.toString() ?? 'Could not log trip.'),
         ),
         backgroundColor: ok ? AppTheme.statusGreen : AppTheme.statusRed,
       ),
     );
+    if (ok && widget.onTripLogged != null) {
+      widget.onTripLogged!();
+    }
+  }
+
+  List<Map<String, dynamic>> _extractRouteNodes() {
+    final rawRoute = routeData?['route'];
+    if (rawRoute is Map && rawRoute['states'] is List) {
+      return (rawRoute['states'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (rawRoute is List) {
+      return rawRoute
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    return const [];
+  }
+
+  String _extractDistance() {
+    final rawRoute = routeData?['route'];
+    if (rawRoute is Map && rawRoute['distance'] != null) {
+      return rawRoute['distance'].toString();
+    }
+    if (routeData?['distance'] != null) {
+      return routeData!['distance'].toString();
+    }
+    final interCount = (routeData?['intermediate_states'] is List)
+        ? (routeData!['intermediate_states'] as List).length
+        : 0;
+    return '~${interCount * 380 + 440} km';
+  }
+
+  String _extractDuration() {
+    final rawRoute = routeData?['route'];
+    if (rawRoute is Map && rawRoute['duration'] != null) {
+      return rawRoute['duration'].toString();
+    }
+    return '';
   }
 
   @override
   Widget build(BuildContext context) {
-    final List routeNodes =
-        routeData?['route'] is List ? routeData!['route'] as List : const [];
+    final routeNodes = _extractRouteNodes();
     final List intermediateNames = routeData?['intermediate_states'] is List
         ? routeData!['intermediate_states'] as List
         : const [];
     final List taxBreakdown = routeData?['tax_breakdown'] is List
         ? routeData!['tax_breakdown'] as List
         : const [];
+    final String distanceStr = _extractDistance();
+    final String durationStr = _extractDuration();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Header matching website RoutePlanner.jsx
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Corridor Route Planner',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Interstate Corridor Route & Tax Planner',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                        letterSpacing: -0.35,
+                      ),
                     ),
-                  ),
-                  Text(
-                    'Interstate entry tax & transit estimate',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: AppTheme.textSecondary,
+                    SizedBox(height: 3),
+                    Text(
+                      'Statutory Parivahan checkpost rates across State Motor Vehicles Taxation Acts.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.textSecondary,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -154,13 +221,16 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                 ),
                 decoration: BoxDecoration(
                   color: AppTheme.indigo50,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: AppTheme.primary.withOpacity(0.25),
+                  ),
                 ),
                 child: Text(
                   '${RoutePlannerScreen.supportedStates.length} States',
                   style: const TextStyle(
                     fontSize: 11,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w800,
                     color: AppTheme.primary,
                   ),
                 ),
@@ -169,12 +239,12 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
           ),
           const SizedBox(height: 16),
 
-          // Origin / Destination Selectors
+          // Origin / Destination Panel
           Container(
             padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(color: AppTheme.borderColor),
             ),
             child: Column(
@@ -182,18 +252,15 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
               children: [
                 DropdownButtonFormField<String>(
                   value: startState,
-                  decoration: InputDecoration(
-                    labelText: 'Origin State',
-                    prefixIcon: const Icon(
+                  decoration: const InputDecoration(
+                    labelText: 'Origin State (Starting Point)',
+                    prefixIcon: Icon(
                       LucideIcons.mapPin,
                       size: 18,
                       color: AppTheme.primary,
                     ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
                       vertical: 12,
                     ),
                   ),
@@ -207,18 +274,15 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
                   value: destState,
-                  decoration: InputDecoration(
-                    labelText: 'Destination State',
-                    prefixIcon: const Icon(
+                  decoration: const InputDecoration(
+                    labelText: 'Destination State (Terminus)',
+                    prefixIcon: Icon(
                       LucideIcons.flag,
                       size: 18,
-                      color: AppTheme.statusRed,
+                      color: AppTheme.secondary,
                     ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 12,
                       vertical: 12,
                     ),
                   ),
@@ -229,23 +293,52 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                     if (v != null) setState(() => destState = v);
                   },
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 ElevatedButton.icon(
                   onPressed: loading ? null : _analyze,
-                  icon: const Icon(LucideIcons.navigation, size: 18),
+                  icon: const Icon(LucideIcons.navigation, size: 17),
                   label: Text(
-                    loading ? 'Analyzing Corridor...' : 'Analyze Transit Corridor',
-                  ),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    elevation: 0,
+                    loading ? 'Analyzing Journey...' : 'Analyze Journey',
                   ),
                 ),
+
+                if (routeData != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.borderColor),
+                    ),
+                    child: Column(
+                      children: [
+                        _telemetryRow(
+                          'Registered Vehicle Class:',
+                          routeData!['vehicle_type']?.toString() ?? 'Heavy Wheeler',
+                          valueColor: AppTheme.primary,
+                        ),
+                        const SizedBox(height: 5),
+                        _telemetryRow(
+                          'Border Crossings:',
+                          intermediateNames.isNotEmpty
+                              ? intermediateNames.join(', ')
+                              : 'None (Direct Border)',
+                          valueColor: intermediateNames.isNotEmpty
+                              ? AppTheme.statusYellow
+                              : AppTheme.textPrimary,
+                        ),
+                        const SizedBox(height: 5),
+                        _telemetryRow(
+                          'Estimated Distance:',
+                          durationStr.isNotEmpty
+                              ? '$distanceStr • $durationStr'
+                              : distanceStr,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -258,287 +351,252 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                 child: CircularProgressIndicator(color: AppTheme.primary),
               ),
             )
-          else if (errorMessage != null)
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0xFFFECACA)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(
-                        LucideIcons.alertCircle,
-                        color: AppTheme.statusRed,
-                        size: 18,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          errorMessage!,
-                          style: const TextStyle(
-                            color: AppTheme.statusRed,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 13,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton(
-                    onPressed: _analyze,
-                    child: const Text('Retry Analysis'),
-                  ),
-                ],
-              ),
+          else if (errorResponse != null)
+            BpErrorCard(
+              response: errorResponse,
+              fallbackMessage: 'Failed to analyze corridor route.',
+              onRetry: _analyze,
             )
           else if (routeData != null) ...[
-            // Corridor Summary Card
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: AppTheme.slate800,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'ESTIMATED INTERSTATE TAX',
-                            style: TextStyle(
-                              color: Colors.white60,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '₹${routeData!['total_tax'] ?? 0}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ],
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            '${routeData!['distance'] ?? 'N/A'}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            routeData!['vehicle_type']?.toString() ??
-                                'Heavy Wheeler',
-                            style: const TextStyle(
-                              color: Colors.white70,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (intermediateNames.isNotEmpty)
-                    Text(
-                      'Transit States Crossed: ${intermediateNames.join(' -> ')}',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 12,
-                      ),
-                    )
-                  else
-                    const Text(
-                      'Direct corridor (no intermediate transit states)',
-                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Corridor Border Steps
+            // Statutory Tax Breakdown Results Card (matches RoutePlanner.jsx lines 345-548)
             Container(
               padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppTheme.borderColor),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Border Crossings Sequence',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  ...routeNodes.asMap().entries.map((entry) {
-                    final idx = entry.key;
-                    final node =
-                        entry.value is Map ? entry.value as Map : const {};
-                    final isLast = idx == routeNodes.length - 1;
-                    final status = node['status']?.toString() ?? 'green';
-                    final dotColor = status == 'red'
-                        ? AppTheme.statusRed
-                        : status == 'yellow'
-                            ? AppTheme.statusYellow
-                            : AppTheme.statusGreen;
-
-                    return IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Column(
-                            children: [
-                              Container(
-                                width: 12,
-                                height: 12,
-                                margin: const EdgeInsets.only(top: 4),
-                                decoration: BoxDecoration(
-                                  color: dotColor,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              if (!isLast)
-                                Expanded(
-                                  child: Container(
-                                    width: 2,
-                                    color: AppTheme.borderColor,
-                                  ),
-                                ),
-                            ],
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'OFFICIAL CORRIDOR ROUTE',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.6,
+                            color: AppTheme.textSecondary,
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 14),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          node['name']?.toString() ?? '',
-                                          style: const TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w700,
-                                            color: AppTheme.textPrimary,
-                                          ),
-                                        ),
-                                        Text(
-                                          node['type']?.toString() ?? '',
-                                          style: const TextStyle(
-                                            fontSize: 11,
-                                            color: AppTheme.textSecondary,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Text(
-                                    node['tax']?.toString() ?? '₹0',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
-                                      color: dotColor,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          const Text(
+                            'OFFICIAL STATE ENTRY TAX',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            '₹${routeData!['total_tax'] ?? 0}',
+                            style: const TextStyle(
+                              fontSize: 26,
+                              fontWeight: FontWeight.w900,
+                              color: AppTheme.primary,
+                              letterSpacing: -0.5,
                             ),
                           ),
                         ],
                       ),
-                    );
-                  }),
-                ],
-              ),
-            ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
 
-            if (taxBreakdown.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: AppTheme.borderColor),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Statutory Motor Vehicle Tax Acts',
-                      style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
+                  // Corridor pills
+                  if (routeNodes.isNotEmpty)
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: routeNodes.asMap().entries.expand((entry) {
+                        final idx = entry.key;
+                        final node = entry.value;
+                        final isOrigin = idx == 0;
+                        final isDest = idx == routeNodes.length - 1;
+                        final Color pillColor = isOrigin
+                            ? AppTheme.primary
+                            : isDest
+                                ? AppTheme.secondary
+                                : AppTheme.statusYellow;
+                        final Color pillBg = isOrigin
+                            ? AppTheme.indigo50
+                            : isDest
+                                ? AppTheme.statusGreenBg
+                                : AppTheme.statusYellowBg;
+                        return [
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: pillBg,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: pillColor.withOpacity(0.35),
+                              ),
+                            ),
+                            child: Text(
+                              '${node['type'] ?? (isOrigin ? 'Origin' : isDest ? 'Destination' : 'Transit')}: ${node['name'] ?? ''}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: pillColor,
+                              ),
+                            ),
+                          ),
+                          if (!isDest)
+                            const Icon(
+                              LucideIcons.chevronRight,
+                              size: 14,
+                              color: AppTheme.textTertiary,
+                            ),
+                        ];
+                      }).toList(),
+                    ),
+                  const SizedBox(height: 14),
+
+                  // Transit States Highlight Strip
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: intermediateNames.isNotEmpty
+                          ? AppTheme.statusYellowBg
+                          : AppTheme.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: intermediateNames.isNotEmpty
+                            ? const Color(0x4DD97706)
+                            : AppTheme.borderColor,
                       ),
                     ),
-                    const SizedBox(height: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              LucideIcons.layers,
+                              size: 14,
+                              color: intermediateNames.isNotEmpty
+                                  ? AppTheme.statusYellow
+                                  : AppTheme.textSecondary,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              intermediateNames.isNotEmpty
+                                  ? 'Transit States Crossing in Between (${intermediateNames.length}):'
+                                  : 'Transit States in Between:',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: intermediateNames.isNotEmpty
+                                    ? AppTheme.statusYellow
+                                    : AppTheme.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          intermediateNames.isNotEmpty
+                              ? 'Transit States Crossed: ${intermediateNames.join(' -> ')}'
+                              : 'None — $startState and $destState share a direct border.',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // State-by-state breakdown cards
+                  if (taxBreakdown.isNotEmpty) ...[
                     ...taxBreakdown.map((item) {
                       final row = item is Map ? item : const {};
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Row(
+                      final isTransit =
+                          row['type']?.toString().toLowerCase() == 'transit';
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 10),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: isTransit
+                                ? const Color(0x4DD97706)
+                                : AppTheme.borderColor,
+                          ),
+                        ),
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${row['state'] ?? ''} (${row['type'] ?? ''})',
-                                    style: const TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppTheme.textPrimary,
-                                    ),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${row['state'] ?? ''} Checkpost (${row['type'] ?? ''})',
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppTheme.textPrimary,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    row['act']?.toString() ?? '',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: AppTheme.textSecondary,
+                                ),
+                                Text(
+                                  '₹${row['tax'] ?? 0}',
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                    color: AppTheme.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Container(
+                              padding: const EdgeInsets.only(top: 6),
+                              decoration: const BoxDecoration(
+                                border: Border(
+                                  top: BorderSide(color: AppTheme.borderColor),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  const Icon(
+                                    LucideIcons.bookOpen,
+                                    size: 12,
+                                    color: AppTheme.textSecondary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Expanded(
+                                    child: Text(
+                                      row['act']?.toString() ??
+                                          'State Motor Vehicles Taxation Act',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        color: AppTheme.textSecondary,
+                                      ),
                                     ),
                                   ),
                                 ],
-                              ),
-                            ),
-                            Text(
-                              '₹${row['tax'] ?? 0}',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.primary,
                               ),
                             ),
                           ],
@@ -546,38 +604,88 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                       );
                     }),
                   ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: savingTrip ? null : _startTrip,
-              icon: savingTrip
-                  ? const SizedBox(
-                      height: 16,
-                      width: 16,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : const Icon(LucideIcons.checkCircle2, size: 18),
-              label: Text(
-                savingTrip ? 'Logging Trip...' : 'Log Trip to Transit History',
-              ),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.statusGreen,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 15),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                elevation: 0,
+
+                  // MoRTH statutory note
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.statusGreenBg,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0x4D0F9D91)),
+                    ),
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '✓ Parivahan / MoRTH Checkpost Tax Rates',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.statusGreen,
+                          ),
+                        ),
+                        SizedBox(height: 3),
+                        Text(
+                          'Tariffs match the configured goods vehicle schedules under each visiting state\'s Motor Vehicles Taxation Act.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: AppTheme.textSecondary,
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+
+                  ElevatedButton.icon(
+                    onPressed: savingTrip ? null : _startTrip,
+                    icon: savingTrip
+                        ? const SizedBox(
+                            height: 16,
+                            width: 16,
+                            child: CircularProgressIndicator(
+                              color: Colors.white,
+                              strokeWidth: 2,
+                            ),
+                          )
+                        : const Icon(LucideIcons.checkCircle2, size: 17),
+                    label: Text(
+                      savingTrip
+                          ? 'Dispatching Journey...'
+                          : 'Confirm & Dispatch Transit Journey',
+                    ),
+                  ),
+                ],
               ),
             ),
           ],
         ],
       ),
+    );
+  }
+
+  Widget _telemetryRow(String label, String value, {Color? valueColor}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+        ),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            value,
+            textAlign: TextAlign.right,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: valueColor ?? AppTheme.textPrimary,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

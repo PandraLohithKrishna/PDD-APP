@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
+import '../services/document_io_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
   final Map<String, dynamic> user;
@@ -20,8 +22,7 @@ class AdminDashboardScreen extends StatefulWidget {
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   int _tabIndex = 0;
   bool loading = true;
-  bool isOffline = false;
-  String? errorMessage;
+  Map<String, dynamic>? errorResponse;
 
   Map<String, dynamic> stats = {};
   List<Map<String, dynamic>> recentActivities = [];
@@ -43,8 +44,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Future<void> _loadAll() async {
     setState(() {
       loading = true;
-      errorMessage = null;
-      isOffline = false;
+      errorResponse = null;
     });
 
     final results = await Future.wait([
@@ -72,9 +72,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     final statsRes = results[0];
     if (statsRes['status'] != 'success') {
       setState(() {
-        isOffline = statsRes['offline'] == true;
-        errorMessage = statsRes['message']?.toString() ??
-            'Failed to load admin console data.';
+        errorResponse = statsRes;
         loading = false;
       });
       return;
@@ -244,9 +242,16 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       return;
     }
     final bytes = decodeDocumentBytes(res['bytes']);
-    final isPdf = (res['contentType']?.toString().toLowerCase().contains('pdf') ??
-            false) ||
+    final contentType = res['contentType']?.toString().toLowerCase() ?? '';
+    final isPdf = contentType.contains('pdf') ||
         (doc['file_path']?.toString().toLowerCase().endsWith('.pdf') ?? false);
+    RenderedPdfPreview? pdfPreview;
+    if (isPdf && bytes != null && bytes.isNotEmpty) {
+      pdfPreview = await DocumentIoService.renderPdfFirstPage(bytes);
+    }
+    if (!mounted) return;
+    final safeFileName =
+        '${doc['vehicle_no'] ?? 'doc'}_${(doc['name'] ?? 'cert').toString().replaceAll(RegExp(r'\s+'), '_')}${isPdf ? '.pdf' : '.jpg'}';
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -254,12 +259,62 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         content: bytes == null || bytes.isEmpty
             ? const Text('Empty file.')
             : isPdf
-                ? Text('PDF file (${(bytes.length / 1024).toStringAsFixed(1)} KB)')
+                ? (pdfPreview != null
+                    ? SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'PDF Page 1 of ${pdfPreview.pageCount} (${(bytes.length / 1024).toStringAsFixed(1)} KB)',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxHeight: 340),
+                              child: Image.memory(
+                                pdfPreview.pngBytes,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : Text(
+                        'PDF file (${(bytes.length / 1024).toStringAsFixed(1)} KB). Tap Download to open or save a copy.',
+                      ))
                 : ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 360),
                     child: Image.memory(bytes, fit: BoxFit.contain),
                   ),
         actions: [
+          if (bytes != null && bytes.isNotEmpty)
+            TextButton.icon(
+              onPressed: () async {
+                final messenger = ScaffoldMessenger.of(ctx);
+                final saved = await DocumentIoService.saveToDownloads(
+                  fileName: safeFileName,
+                  mimeType: isPdf ? 'application/pdf' : 'image/jpeg',
+                  bytes: bytes,
+                );
+                if (!ctx.mounted) return;
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      saved != null
+                          ? 'Saved to $saved'
+                          : 'Download is only supported on Android devices.',
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(LucideIcons.download, size: 15),
+              label: const Text('Download'),
+            ),
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('Close'),
@@ -309,8 +364,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       ),
       body: loading
           ? const Center(child: CircularProgressIndicator())
-          : errorMessage != null
-              ? _buildErrorState()
+          : errorResponse != null
+              ? BpErrorCard(
+                  response: errorResponse,
+                  fallbackMessage: 'Failed to load admin console data.',
+                  onRetry: _loadAll,
+                  onSignOut: widget.onLogout,
+                )
               : IndexedStack(
                   index: _tabIndex,
                   children: [
@@ -346,28 +406,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     );
   }
 
-  Widget _buildErrorState() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              isOffline ? LucideIcons.wifiOff : LucideIcons.alertCircle,
-              size: 40,
-              color: AppTheme.statusRed,
-            ),
-            const SizedBox(height: 10),
-            Text(errorMessage ?? 'Error', textAlign: TextAlign.center),
-            const SizedBox(height: 14),
-            ElevatedButton(onPressed: _loadAll, child: const Text('Retry')),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildOverviewTab() {
     return RefreshIndicator(
       onRefresh: _loadAll,
@@ -387,7 +425,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               _kpi('Pending Vehicles',
                   '${stats['pending_vehicle_approvals'] ?? 0}', AppTheme.statusYellow),
               _kpi('Pending Docs',
-                  '${stats['pending_document_approvals'] ?? 0}', Colors.orange),
+                  '${stats['pending_document_approvals'] ?? 0}', AppTheme.warmAccent),
               _kpi('Expired Docs', '${stats['expired_documents'] ?? 0}',
                   AppTheme.statusRed),
             ],
@@ -395,30 +433,49 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           const SizedBox(height: 18),
           const Text(
             'Recent Regulatory Activities',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary,
+            ),
           ),
           const SizedBox(height: 8),
           if (recentActivities.isEmpty)
-            const Text('No audit actions recorded yet.')
+            const Text(
+              'No audit actions recorded yet.',
+              style: TextStyle(color: AppTheme.textSecondary),
+            )
           else
             ...recentActivities.map(
-              (a) => Card(
+              (a) => Container(
                 margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.borderColor),
+                ),
                 child: ListTile(
                   title: Text(
                     a['action']?.toString() ?? '',
                     style: const TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 13,
+                      color: AppTheme.textPrimary,
                     ),
                   ),
                   subtitle: Text(
                     '${a['target_id'] ?? ''} • ${a['details'] ?? ''}',
-                    style: const TextStyle(fontSize: 12),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                   trailing: Text(
                     a['admin_name']?.toString() ?? '',
-                    style: const TextStyle(fontSize: 11),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.textSecondary,
+                    ),
                   ),
                 ),
               ),
@@ -442,14 +499,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           padding: const EdgeInsets.all(16),
           child: TextField(
             onChanged: (v) => setState(() => vehicleQuery = v),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: 'Search vehicle plate or driver...',
-              prefixIcon: const Icon(LucideIcons.search, size: 17),
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
+              prefixIcon: Icon(LucideIcons.search, size: 17),
             ),
           ),
         ),
@@ -470,7 +522,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppTheme.borderColor),
                       ),
                       child: Column(
@@ -484,6 +536,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                   fontSize: 15,
+                                  fontFamily: 'monospace',
+                                  color: AppTheme.textPrimary,
                                 ),
                               ),
                               _badge(appStatus),
@@ -500,6 +554,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 8,
+                            runSpacing: 6,
                             children: [
                               if (appStatus != 'approved')
                                 OutlinedButton(
@@ -578,7 +633,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       padding: const EdgeInsets.all(14),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(color: AppTheme.borderColor),
                       ),
                       child: Column(
@@ -593,6 +648,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   style: const TextStyle(
                                     fontWeight: FontWeight.w800,
                                     fontSize: 14,
+                                    color: AppTheme.textPrimary,
                                   ),
                                 ),
                               ),
@@ -610,6 +666,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 8,
+                            runSpacing: 6,
                             children: [
                               if (hasFile)
                                 OutlinedButton.icon(
@@ -658,14 +715,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           padding: const EdgeInsets.all(16),
           child: TextField(
             onChanged: (v) => setState(() => taxQuery = v),
-            decoration: InputDecoration(
+            decoration: const InputDecoration(
               hintText: 'Filter state or vehicle class...',
-              prefixIcon: const Icon(LucideIcons.search, size: 17),
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
+              prefixIcon: Icon(LucideIcons.search, size: 17),
             ),
           ),
         ),
@@ -677,14 +729,20 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final r = filtered[i];
-                    return Card(
+                    return Container(
                       margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.borderColor),
+                      ),
                       child: ListTile(
                         title: Text(
                           '${r['state_name']} (${r['vehicle_type']})',
                           style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 14,
+                            color: AppTheme.textPrimary,
                           ),
                         ),
                         trailing: Row(
@@ -722,17 +780,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       itemCount: auditLogs.length,
       itemBuilder: (_, i) {
         final log = auditLogs[i];
-        return Card(
+        return Container(
           margin: const EdgeInsets.only(bottom: 8),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppTheme.borderColor),
+          ),
           child: ListTile(
             leading: const Icon(LucideIcons.scrollText, color: AppTheme.primary),
             title: Text(
               '${log['action']} • ${log['target_id'] ?? ''}',
-              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+              style: const TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+                color: AppTheme.textPrimary,
+              ),
             ),
             subtitle: Text(
               '${log['details'] ?? ''}\nBy ${log['admin_name'] ?? ''} at ${log['created_at'] ?? ''}',
-              style: const TextStyle(fontSize: 11),
+              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
             ),
           ),
         );

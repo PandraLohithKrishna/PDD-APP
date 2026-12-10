@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:bpass/main.dart';
 import 'package:bpass/screens/documents_screen.dart';
 import 'package:bpass/screens/main_scaffold.dart';
+import 'package:bpass/screens/qr_scanner_screen.dart';
 import 'package:bpass/screens/route_planner_screen.dart';
 import 'package:bpass/screens/transit_history_screen.dart';
 import 'package:bpass/screens/wallet_screen.dart';
@@ -111,39 +112,43 @@ void main() {
     expect(find.text('Total Fleet'), findsOneWidget);
   });
 
-  testWidgets('RoutePlannerScreen displays transit states and statutory acts',
+  testWidgets('RoutePlannerScreen parses backend route object, distance, transit states, and acts',
       (WidgetTester tester) async {
     ApiService.setClientForTesting(
       MockClient((request) async {
         final payload = jsonEncode({
           'status': 'success',
           'total_tax': 5200,
-          'distance': '1,400 km',
           'vehicle_type': 'Heavy Wheeler',
           'intermediate_states': ['Madhya Pradesh', 'Sikkim'],
-          'route': [
-            {
-              'name': 'Gujarat',
-              'tax': 'Paid (Home State)',
-              'status': 'green',
-              'type': 'Origin',
-              'numericTax': 0,
-            },
-            {
-              'name': 'Sikkim',
-              'tax': '₹800 / trip',
-              'status': 'yellow',
-              'type': 'Transit',
-              'numericTax': 800,
-            },
-            {
-              'name': 'Maharashtra',
-              'tax': '₹2,800 / trip',
-              'status': 'red',
-              'type': 'Destination',
-              'numericTax': 2800,
-            },
-          ],
+          'route': {
+            'distance': '1,400 km',
+            'duration': '18 hrs',
+            'totalEstimatedTax': '₹5,200',
+            'states': [
+              {
+                'name': 'Gujarat',
+                'tax': 'Paid (Home State)',
+                'status': 'green',
+                'type': 'Origin',
+                'numericTax': 0,
+              },
+              {
+                'name': 'Sikkim',
+                'tax': '₹800 / trip',
+                'status': 'yellow',
+                'type': 'Transit',
+                'numericTax': 800,
+              },
+              {
+                'name': 'Maharashtra',
+                'tax': '₹2,800 / trip',
+                'status': 'red',
+                'type': 'Destination',
+                'numericTax': 2800,
+              },
+            ],
+          },
           'tax_breakdown': [
             {
               'state': 'Maharashtra',
@@ -170,12 +175,21 @@ void main() {
 
     expect(find.text('28 States'), findsOneWidget);
     expect(find.text('₹5200'), findsOneWidget);
+    expect(find.textContaining('1,400 km'), findsOneWidget);
     expect(find.textContaining('Madhya Pradesh -> Sikkim'), findsOneWidget);
     expect(find.text('Maharashtra Motor Vehicles Tax Act'), findsOneWidget);
   });
 
-  testWidgets('DocumentsScreen renders server docs and error retry cleanly',
+  testWidgets('DocumentsScreen renders all 5 website categories including PUC and Fitness',
       (WidgetTester tester) async {
+    expect(DocumentsScreen.supportedCategories, containsAll([
+      'Vehicle RC',
+      'Insurance Policy',
+      'National Permit',
+      'Pollution Under Control (PUC)',
+      'Fitness Certificate',
+    ]));
+
     ApiService.setClientForTesting(
       MockClient((request) async {
         return http.Response(
@@ -191,6 +205,14 @@ void main() {
                 'rejection_reason': 'Unreadable scan',
                 'file_path': 'uploads/ins.jpg',
               },
+              {
+                'id': 2,
+                'name': 'Pollution Under Control (PUC)',
+                'status': 'valid',
+                'expiry': '2027-09-15',
+                'admin_status': 'approved',
+                'file_path': 'uploads/puc.pdf',
+              },
             ],
           }),
           200,
@@ -205,10 +227,71 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(find.text('Vehicle RC'), findsOneWidget);
     expect(find.text('Insurance Policy'), findsOneWidget);
-    expect(find.text('RTO Rejected'), findsOneWidget);
+    expect(find.text('National Permit'), findsOneWidget);
+    expect(find.text('Pollution Under Control (PUC)'), findsOneWidget);
+    expect(find.text('Fitness Certificate'), findsOneWidget);
+    expect(find.text('RTO REJECTED'), findsOneWidget);
     expect(find.text('Rejection reason: Unreadable scan'), findsOneWidget);
-    expect(find.text('View File'), findsOneWidget);
+    expect(find.text('View File'), findsNWidgets(2));
+  });
+
+  testWidgets('QRScannerScreen renders Driver B-Pass Card with 5 compliance nodes and handles fresh pass issuance',
+      (WidgetTester tester) async {
+    ApiService.setClientForTesting(
+      MockClient((request) async {
+        if (request.url.path.contains('/compliance/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'vehicle': 'MH 01 AB 1234',
+              'compliance_status': 'valid',
+              'driver_name': 'Ravi',
+              'pass_token': 'initial.qr.token',
+            }),
+            200,
+          );
+        }
+        if (request.url.path.contains('/documents/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'documents': [
+                {'name': 'Vehicle RC', 'status': 'valid', 'admin_status': 'approved', 'expiry': '2029-01-01'},
+                {'name': 'Pollution Under Control (PUC)', 'status': 'expiring', 'admin_status': 'approved', 'expiry': '2026-12-20'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (request.url.path.contains('/qr/issue/')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'pass_token': 'fresh.qr.token'}),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success', 'vehicles': []}), 200);
+      }),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: QRScannerScreen(vehicleNo: 'MH 01 AB 1234'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Digital B-Pass & Verification'), findsOneWidget);
+    expect(find.text('Registration Certificate (RC)'), findsOneWidget);
+    expect(find.text('Pollution Under Control (PUC)'), findsOneWidget);
+    expect(find.text('Fitness Certificate'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Issue Fresh Single-Use QR'));
+    await tester.tap(find.text('Issue Fresh Single-Use QR'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Issued fresh single-use QR pass (5-min expiry).'), findsOneWidget);
   });
 
   testWidgets('WalletScreen and TransitHistoryScreen display live API data',

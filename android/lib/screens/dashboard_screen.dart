@@ -3,15 +3,18 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class DashboardScreen extends StatefulWidget {
   final String vehicleNo;
   final void Function(int tabIndex)? onNavigateTab;
+  final VoidCallback? onSessionExpired;
 
   const DashboardScreen({
     super.key,
     required this.vehicleNo,
     this.onNavigateTab,
+    this.onSessionExpired,
   });
 
   @override
@@ -20,10 +23,11 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool loading = true;
-  bool isOffline = false;
-  String? errorMessage;
+  Map<String, dynamic>? errorResponse;
   Map<String, dynamic>? compliance;
+  List<Map<String, dynamic>> documents = [];
   List<Map<String, dynamic>> taxAnalytics = [];
+  List<Map<String, dynamic>> recentTrips = [];
 
   @override
   void initState() {
@@ -34,39 +38,48 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _fetchData() async {
     setState(() {
       loading = true;
-      errorMessage = null;
-      isOffline = false;
+      errorResponse = null;
     });
 
     final results = await Future.wait([
       ApiService.getCompliance(widget.vehicleNo),
+      ApiService.getDocuments(widget.vehicleNo),
       ApiService.getTaxAnalytics(widget.vehicleNo),
+      ApiService.getTransitHistory(widget.vehicleNo),
     ]);
 
     if (!mounted) return;
     final compRes = results[0];
-    final analyticsRes = results[1];
+    final docsRes = results[1];
+    final analyticsRes = results[2];
+    final tripsRes = results[3];
 
     if (compRes['status'] == 'success') {
+      final rawDocs = docsRes['documents'];
       final rawAnalytics = analyticsRes['analytics'];
-      final List<Map<String, dynamic>> parsedAnalytics = rawAnalytics is List
-          ? rawAnalytics
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList()
-          : [];
+      final rawTrips = tripsRes['trips'];
 
       setState(() {
         compliance = compRes;
-        taxAnalytics = parsedAnalytics;
+        documents = rawDocs is List
+            ? rawDocs.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : [];
+        taxAnalytics = rawAnalytics is List
+            ? rawAnalytics.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            : [];
+        recentTrips = rawTrips is List
+            ? rawTrips
+                .whereType<Map>()
+                .take(3)
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
+            : [];
         loading = false;
       });
     } else {
       setState(() {
         compliance = null;
-        isOffline = compRes['offline'] == true;
-        errorMessage = compRes['message']?.toString() ??
-            'Failed to load compliance dashboard.';
+        errorResponse = compRes;
         loading = false;
       });
     }
@@ -90,85 +103,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
       );
     }
 
-    if (errorMessage != null || compliance == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppTheme.borderColor),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isOffline ? LucideIcons.wifiOff : LucideIcons.alertTriangle,
-                  size: 40,
-                  color: isOffline ? AppTheme.statusYellow : AppTheme.statusRed,
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  isOffline ? 'Backend Offline' : 'Unable to Load Dashboard',
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w800,
-                    color: AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  errorMessage ?? 'Please try again.',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 18),
-                ElevatedButton.icon(
-                  onPressed: _fetchData,
-                  icon: const Icon(LucideIcons.refreshCw, size: 16),
-                  label: const Text('Retry Connection'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
+    if (errorResponse != null || compliance == null) {
+      return BpErrorCard(
+        response: errorResponse,
+        fallbackMessage: 'Failed to load compliance dashboard.',
+        onRetry: _fetchData,
+        onSignOut: widget.onSessionExpired,
       );
     }
 
     final statusVal =
         compliance!['compliance_status']?.toString().toLowerCase() ?? 'invalid';
-    final bool isValid = statusVal == 'valid';
-    final bool isExpiring = statusVal == 'expiring';
+    final bool isClear = statusVal == 'valid';
+    final bool isExpired = statusVal == 'invalid' || statusVal == 'expired';
 
-    final Color heroStart = isValid
-        ? AppTheme.emerald600
-        : isExpiring
-            ? const Color(0xFFD97706)
-            : AppTheme.statusRed;
-    final Color heroEnd = isValid
-        ? const Color(0xFF047857)
-        : isExpiring
-            ? const Color(0xFFB45309)
-            : const Color(0xFFDC2626);
+    final Color statusBorderColor = isClear
+        ? AppTheme.statusGreen
+        : isExpired
+            ? AppTheme.statusRed
+            : AppTheme.statusYellow;
 
     final stats = compliance!['stats'] is Map
         ? Map<String, dynamic>.from(compliance!['stats'] as Map)
         : <String, dynamic>{};
-    final List transitLogs = stats['transit_logs'] is List
-        ? stats['transit_logs'] as List
-        : const [];
 
     final List<Map<String, dynamic>> chartRows = taxAnalytics.isNotEmpty
         ? taxAnalytics
@@ -177,15 +134,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 .whereType<Map>()
                 .map((h) => {
                       'month': h['month']?.toString() ?? '',
-                      'total': h['amount'] ?? 0,
+                      'stateTax': _parseNum(h['amount']),
+                      'tollCharges': 0.0,
+                      'total': _parseNum(h['amount']),
                     })
                 .toList()
             : []);
 
     final vehicleType = compliance!['type']?.toString() ?? 'Heavy Wheeler';
-    final upcomingBorder =
-        stats['upcoming_border']?.toString() ?? 'Route Planner Required';
-    final distanceLabel = stats['distance_to_border']?.toString();
+    final driverName =
+        compliance!['driver_name']?.toString() ?? 'Registered Driver';
 
     return RefreshIndicator(
       onRefresh: _fetchData,
@@ -195,235 +153,246 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Top Header matching website Dashboard.jsx
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Command Center',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        color: AppTheme.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      '${widget.vehicleNo} • $vehicleType',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.emerald50,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: AppTheme.statusGreen.withOpacity(0.3),
-                    ),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        LucideIcons.server,
-                        size: 13,
-                        color: AppTheme.emerald600,
-                      ),
-                      SizedBox(width: 4),
-                      Text(
-                        'Live Database',
+                      const Text(
+                        'Fleet Command Center',
                         style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.emerald600,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                          letterSpacing: -0.4,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Active Commercial Vehicle: ${widget.vehicleNo}',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          color: AppTheme.textSecondary,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 16),
-
-            // Compliance Hero Card
-            Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [heroStart, heroEnd],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                borderRadius: BorderRadius.circular(22),
-                boxShadow: [
-                  BoxShadow(
-                    color: heroStart.withOpacity(0.24),
-                    blurRadius: 16,
-                    offset: const Offset(0, 8),
-                  )
-                ],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.18),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: Icon(
-                      isValid
-                          ? LucideIcons.shieldCheck
-                          : isExpiring
-                              ? LucideIcons.clock
-                              : LucideIcons.alertOctagon,
-                      color: Colors.white,
-                      size: 32,
+                IconButton(
+                  onPressed: _fetchData,
+                  tooltip: 'Refresh Data',
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: const BorderSide(color: AppTheme.borderColor),
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          isValid
-                              ? 'CLEAR FOR TRANSIT'
-                              : isExpiring
-                                  ? 'RENEWAL WARNING'
-                                  : 'COMPLIANCE HOLD',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 1.1,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          isValid
-                              ? 'Green Corridor Active'
-                              : isExpiring
-                                  ? 'Certificate Expiring Soon'
-                                  : 'Expired or Unapproved Docs',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          isValid
-                              ? 'RC, Insurance & Permit valid in BorderPass DB'
-                              : isExpiring
-                                  ? 'One or more certificates expire within 30 days'
-                                  : 'Update pending/expired certificates in Docs tab',
-                          style: const TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
+                  icon: const Icon(
+                    LucideIcons.refreshCw,
+                    size: 16,
+                    color: AppTheme.textSecondary,
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // Metric Grid
-            GridView.count(
-              crossAxisCount: 2,
-              crossAxisSpacing: 12,
-              mainAxisSpacing: 12,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              childAspectRatio: 1.5,
-              children: [
-                _buildStatCard(
-                  'States Crossed',
-                  '${stats['states_crossed'] ?? 0}',
-                  LucideIcons.map,
-                  AppTheme.primary,
-                ),
-                _buildStatCard(
-                  'Taxes Paid',
-                  '₹${stats['taxes_paid'] ?? 0}',
-                  LucideIcons.indianRupee,
-                  AppTheme.statusGreen,
-                ),
-                _buildStatCard(
-                  'Next Border',
-                  upcomingBorder,
-                  LucideIcons.flag,
-                  AppTheme.statusYellow,
-                  subtitle: distanceLabel,
-                ),
-                _buildStatCard(
-                  'Driver Identity',
-                  compliance!['driver_identity_status']?.toString() ?? 'Verified',
-                  LucideIcons.userCheck,
-                  Colors.blue,
-                  subtitle: compliance!['driver_name']?.toString(),
                 ),
               ],
             ),
             const SizedBox(height: 16),
 
-            // Quick Actions Row
-            if (widget.onNavigateTab != null) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: _quickAction(
-                      'Wallet & Toll',
-                      LucideIcons.wallet,
-                      AppTheme.primary,
-                      () => widget.onNavigateTab!(3),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: _quickAction(
-                      'Upload Docs',
-                      LucideIcons.fileUp,
-                      AppTheme.emerald600,
-                      () => widget.onNavigateTab!(2),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-            ],
-
-            // 6-Month Tax Analytics Chart
+            // Main Status Hero Card (white card with 4px left status border like Dashboard.jsx)
             Container(
-              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.borderColor),
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  border: Border(
+                    left: BorderSide(color: statusBorderColor, width: 4),
+                  ),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'INTERSTATE CORRIDOR STATUS',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.7,
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                        isClear
+                            ? BpStatusBadge.valid('Cleared For Transit')
+                            : isExpired
+                                ? BpStatusBadge.expired('Action Required: Expired')
+                                : BpStatusBadge.expiring('Caution: Expiring Soon'),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      isClear
+                          ? 'All Clear for Interstate Highway Transit'
+                          : isExpired
+                              ? 'Checkpost Entry Warning: Expired Certificates'
+                              : 'Attention: Review Expiring Certificates Soon',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      isClear
+                          ? 'Vehicle documents meet statutory permit, insurance, and tax mandates stored in BorderPass.'
+                          : 'One or more certificates need renewal or RTO admin approval in the Digital Locker.',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                        height: 1.45,
+                      ),
+                    ),
+                    if (widget.onNavigateTab != null) ...[
+                      const SizedBox(height: 16),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: () => widget.onNavigateTab!(1),
+                            icon: const Icon(LucideIcons.navigation, size: 15),
+                            label: const Text('Plan Next Route'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: () => widget.onNavigateTab!(2),
+                            icon: const Icon(LucideIcons.fileText, size: 15),
+                            label: const Text('Manage Locker'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Vehicle Specifications Card (matches Dashboard.jsx lines 250-283)
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppTheme.borderColor),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'State Tax Analytics (6 Months)',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
+                  const Row(
+                    children: [
+                      Icon(LucideIcons.truck, size: 17, color: AppTheme.primary),
+                      SizedBox(width: 8),
+                      Text(
+                        'Vehicle Specifications',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  _specRow('Registration Number', widget.vehicleNo, monospace: true),
+                  _specRow(
+                    'Classification',
+                    vehicleType,
+                    valueColor: AppTheme.primary,
+                  ),
+                  _specRow('Registered Operator', driverName),
+                  _specRow(
+                    'Upcoming Border',
+                    stats['upcoming_border']?.toString() ?? 'No Active Trip',
+                    showDivider: false,
+                  ),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppTheme.surfaceSubtle,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: AppTheme.borderColor),
                     ),
+                    child: const Text(
+                      'National Permit transit status follows active verified certificates in the BorderPass database.',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: AppTheme.textSecondary,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // 6-Month Interstate Tax & Toll Analytics Chart
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(
+                        LucideIcons.trendingUp,
+                        size: 17,
+                        color: AppTheme.primary,
+                      ),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '6-Month Interstate Tax & Toll Analytics',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Historical audit of state border road taxes and highway ledger debits.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  const Wrap(
+                    spacing: 16,
+                    runSpacing: 4,
+                    children: [
+                      _LegendDot(color: AppTheme.primary, label: 'State Border Tax'),
+                      _LegendDot(color: AppTheme.secondary, label: 'Toll Charges'),
+                    ],
                   ),
                   const SizedBox(height: 16),
                   if (chartRows.isEmpty)
@@ -431,7 +400,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       padding: EdgeInsets.symmetric(vertical: 28),
                       child: Center(
                         child: Text(
-                          'No tax analytics data recorded for this vehicle yet.',
+                          'No tax analytics recorded for this vehicle yet.',
                           style: TextStyle(
                             color: AppTheme.textSecondary,
                             fontSize: 12,
@@ -441,7 +410,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     )
                   else
                     SizedBox(
-                      height: 185,
+                      height: 190,
                       child: BarChart(
                         BarChartData(
                           alignment: BarChartAlignment.spaceAround,
@@ -467,7 +436,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       child: Text(
                                         chartRows[idx]['month']?.toString() ?? '',
                                         style: const TextStyle(
-                                          fontSize: 10,
+                                          fontSize: 10.5,
                                           fontWeight: FontWeight.w600,
                                           color: AppTheme.textSecondary,
                                         ),
@@ -479,25 +448,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ),
                           ),
-                          gridData: const FlGridData(show: false),
+                          gridData: const FlGridData(
+                            show: true,
+                            drawVerticalLine: false,
+                          ),
                           borderData: FlBorderData(show: false),
                           barGroups: chartRows.asMap().entries.map((entry) {
-                            final num rawVal =
-                                (entry.value['total'] as num?) ??
-                                    num.tryParse(
-                                        entry.value['total']?.toString() ?? '0') ??
-                                    0;
+                            final stateTax = _parseNum(entry.value['stateTax']);
+                            final toll = _parseNum(entry.value['tollCharges']);
                             return BarChartGroupData(
                               x: entry.key,
+                              barsSpace: 4,
                               barRods: [
                                 BarChartRodData(
-                                  toY: rawVal.toDouble(),
+                                  toY: stateTax,
                                   color: AppTheme.primary,
-                                  width: 20,
+                                  width: 11,
                                   borderRadius: const BorderRadius.vertical(
-                                    top: Radius.circular(6),
+                                    top: Radius.circular(4),
                                   ),
-                                )
+                                ),
+                                BarChartRodData(
+                                  toY: toll,
+                                  color: AppTheme.secondary,
+                                  width: 11,
+                                  borderRadius: const BorderRadius.vertical(
+                                    top: Radius.circular(4),
+                                  ),
+                                ),
                               ],
                             );
                           }).toList(),
@@ -509,12 +487,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ),
             const SizedBox(height: 16),
 
-            // Recent Transit Logs
+            // Mandatory Compliance Matrix preview (matches Dashboard.jsx lines 338-371)
             Container(
-              padding: const EdgeInsets.all(20),
+              padding: const EdgeInsets.all(18),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: AppTheme.borderColor),
               ),
               child: Column(
@@ -523,92 +501,215 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Text(
-                        'Recent Transit & Toll Log',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.textPrimary,
-                        ),
+                      const Row(
+                        children: [
+                          Icon(
+                            LucideIcons.fileText,
+                            size: 17,
+                            color: AppTheme.primary,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Mandatory Compliance Matrix',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ],
                       ),
                       if (widget.onNavigateTab != null)
                         TextButton(
-                          onPressed: () => widget.onNavigateTab!(5),
+                          onPressed: () => widget.onNavigateTab!(2),
                           child: const Text(
-                            'View All',
+                            'View All →',
                             style: TextStyle(
-                              fontWeight: FontWeight.w700,
                               fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.primary,
                             ),
                           ),
                         ),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  if (transitLogs.isEmpty)
+                  if (documents.isEmpty)
+                    const Text(
+                      'No certificates uploaded yet.',
+                      style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                    )
+                  else
+                    ...documents.take(5).map((doc) {
+                      final adminStatus =
+                          doc['admin_status']?.toString().toLowerCase() ?? 'approved';
+                      final validity =
+                          doc['status']?.toString().toLowerCase() ?? 'valid';
+                      BpStatusBadge badge;
+                      if (adminStatus == 'pending') {
+                        badge = BpStatusBadge.pending('Pending Review');
+                      } else if (adminStatus == 'rejected') {
+                        badge = BpStatusBadge.expired('Rejected');
+                      } else if (validity == 'valid') {
+                        badge = BpStatusBadge.valid('Approved & Valid');
+                      } else if (validity == 'expiring') {
+                        badge = BpStatusBadge.expiring('Expiring Soon');
+                      } else {
+                        badge = BpStatusBadge.expired('Expired');
+                      }
+
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppTheme.borderColor),
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    (doc['name'] ?? doc['type'] ?? 'Certificate')
+                                        .toString(),
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Exp: ${doc['expiry'] ?? 'Not Uploaded'}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            badge,
+                          ],
+                        ),
+                      );
+                    }),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Recent Transit Corridors (matches Dashboard.jsx lines 375-417)
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.borderColor),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(
+                            LucideIcons.clock,
+                            size: 17,
+                            color: AppTheme.secondary,
+                          ),
+                          SizedBox(width: 8),
+                          Text(
+                            'Recent Transit Corridors',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: AppTheme.textPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (widget.onNavigateTab != null)
+                        TextButton(
+                          onPressed: () => widget.onNavigateTab!(5),
+                          child: const Text(
+                            'Full Ledger →',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.secondary,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (recentTrips.isEmpty)
                     const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
+                      padding: EdgeInsets.symmetric(vertical: 14),
                       child: Center(
                         child: Text(
-                          'No transit passages recorded yet. Log a route in Route Planner.',
+                          'No recent trips on ledger. Dispatch a transit journey from Route Planner.',
                           textAlign: TextAlign.center,
                           style: TextStyle(
+                            fontSize: 12.5,
                             color: AppTheme.textSecondary,
-                            fontSize: 12,
                           ),
                         ),
                       ),
                     )
                   else
-                    ...transitLogs.map((log) {
-                      final row = log is Map ? log : const {};
-                      return ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.slate100,
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: const Icon(
-                            LucideIcons.navigation,
-                            color: AppTheme.primary,
-                            size: 18,
-                          ),
+                    ...recentTrips.map((t) {
+                      return Container(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
                         ),
-                        title: Text(
-                          row['route']?.toString() ?? 'Interstate Corridor',
-                          style: const TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary,
-                          ),
+                        decoration: BoxDecoration(
+                          color: AppTheme.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: AppTheme.borderColor),
                         ),
-                        subtitle: Text(
-                          '${row['checkpoint'] ?? 'Checkpost'} • ${row['time'] ?? ''}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textSecondary,
-                          ),
-                        ),
-                        trailing: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '₹${row['tax'] ?? 0}',
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.textPrimary,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${t['start_location'] ?? ''} → ${t['end_location'] ?? ''}',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    t['created_at']?.toString() ?? '',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                             Text(
-                              row['status']?.toString() ?? 'Cleared',
+                              '₹${t['total_tax'] ?? 0}',
                               style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.statusGreen,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: AppTheme.primary,
                               ),
                             ),
                           ],
@@ -624,103 +725,78 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _quickAction(
-    String label,
-    IconData icon,
-    Color color,
-    VoidCallback onTap,
-  ) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppTheme.borderColor),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 17, color: color),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  static double _parseNum(dynamic raw) {
+    if (raw is num) return raw.toDouble();
+    final cleaned = (raw?.toString() ?? '0').replaceAll(RegExp(r'[^0-9.]'), '');
+    return double.tryParse(cleaned) ?? 0.0;
   }
 
-  Widget _buildStatCard(
-    String title,
-    String value,
-    IconData icon,
-    Color iconColor, {
-    String? subtitle,
+  Widget _specRow(
+    String label,
+    String value, {
+    bool monospace = false,
+    Color? valueColor,
+    bool showDivider = true,
   }) {
     return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppTheme.borderColor),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      decoration: showDivider
+          ? const BoxDecoration(
+              border: Border(bottom: BorderSide(color: AppTheme.borderColor)),
+            )
+          : null,
+      child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Flexible(
-                child: Text(
-                  title,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-              ),
-              Icon(icon, size: 16, color: iconColor),
-            ],
+          Text(
+            '$label:',
+            style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
           ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+                fontFamily: monospace ? 'monospace' : null,
+                color: valueColor ?? AppTheme.textPrimary,
               ),
-              if (subtitle != null && subtitle.isNotEmpty)
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 10,
-                    color: AppTheme.textSecondary,
-                  ),
-                ),
-            ],
+            ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _LegendDot extends StatelessWidget {
+  final Color color;
+  final String label;
+
+  const _LegendDot({required this.color, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+        ),
+      ],
     );
   }
 }

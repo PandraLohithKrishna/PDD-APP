@@ -437,6 +437,21 @@ def get_db_connection():
         return None
 
 
+@app.route('/api/health', methods=['GET'])
+def health_check():
+    conn = get_db_connection()
+    db_ok = conn is not None
+    if conn:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return jsonify({
+        "status": "ok" if db_ok else "degraded",
+        "service": "borderpass-backend",
+        "database": "connected" if db_ok else "unreachable",
+    }), (200 if db_ok else 503)
+
 @app.route('/api/network-info', methods=['GET'])
 def get_network_info():
     import socket
@@ -950,19 +965,35 @@ def extract_dates_route():
     file = request.files.get('file')
     if not file or file.filename == '':
         return jsonify({"error": "No file provided for date extraction"}), 400
-        
+
+    lower_name = (file.filename or '').lower()
+    if not lower_name.endswith('.pdf'):
+        return jsonify({
+            "status": "success",
+            "supported": False,
+            "extractor": "none",
+            "fromDate": None,
+            "toDate": None,
+            "documentStatus": None,
+            "message": "Server date extraction supports digital text PDFs only. Please enter the expiry date manually for images."
+        })
+
     temp_filename = secure_filename(f"temp_extract_{file.filename}")
     temp_path = os.path.join(app.config['UPLOAD_FOLDER'], temp_filename)
     file.save(temp_path)
     
     try:
         from_date, to_date = extract_dates_from_file(temp_path)
-        status = determine_document_status(to_date) if to_date else 'invalid'
+        status = determine_document_status(to_date) if to_date else None
+        msg = None if to_date else "No selectable expiry date found in PDF. Please enter the expiry date manually."
         return jsonify({
             "status": "success",
+            "supported": True,
+            "extractor": "pypdf",
             "fromDate": from_date,
             "toDate": to_date,
-            "documentStatus": status
+            "documentStatus": status,
+            "message": msg
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500

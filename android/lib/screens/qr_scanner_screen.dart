@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:qr_flutter/qr_flutter.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class QRScannerScreen extends StatefulWidget {
   final String vehicleNo;
@@ -16,11 +17,19 @@ class QRScannerScreen extends StatefulWidget {
 }
 
 class _QRScannerScreenState extends State<QRScannerScreen> {
+  static const List<Map<String, dynamic>> _mandatoryDocNodes = [
+    {'label': 'Registration Certificate (RC)', 'keywords': ['rc', 'registration']},
+    {'label': 'Vehicle Insurance', 'keywords': ['insurance']},
+    {'label': 'National Permit', 'keywords': ['permit']},
+    {'label': 'Pollution Under Control (PUC)', 'keywords': ['puc', 'pollution']},
+    {'label': 'Fitness Certificate', 'keywords': ['fitness']},
+  ];
+
   bool isInspectorMode = false;
   Map<String, dynamic>? myCompliance;
   List<dynamic> myDocs = [];
   bool isLoadingMyData = true;
-  String? myError;
+  Map<String, dynamic>? myErrorResponse;
 
   // Inspector States
   String? inspectedVehicle;
@@ -30,7 +39,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   bool isCleared = false;
   List<dynamic> availableVehicles = [];
 
-  // Driver Association Check States (simulated against DB driver record)
+  // Simulated DB Driver Assignment Check
   String selectedDriverPerson = '';
   bool isVerifyingFace = false;
   Map<String, dynamic>? faceVerificationResult;
@@ -45,22 +54,21 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   Future<void> _fetchMyData() async {
     setState(() {
       isLoadingMyData = true;
-      myError = null;
+      myErrorResponse = null;
     });
     final compRes = await ApiService.getCompliance(widget.vehicleNo);
     final docRes = await ApiService.getDocuments(widget.vehicleNo);
-    if (mounted) {
-      setState(() {
-        if (compRes['status'] == 'success') {
-          myCompliance = compRes;
-          myDocs = docRes['documents'] ?? [];
-        } else {
-          myCompliance = null;
-          myError = compRes['message']?.toString() ?? 'Failed to load clearance pass.';
-        }
-        isLoadingMyData = false;
-      });
-    }
+    if (!mounted) return;
+    setState(() {
+      if (compRes['status'] == 'success') {
+        myCompliance = compRes;
+        myDocs = docRes['documents'] ?? [];
+      } else {
+        myCompliance = null;
+        myErrorResponse = compRes;
+      }
+      isLoadingMyData = false;
+    });
   }
 
   Future<void> _issueFreshQrPass() async {
@@ -95,7 +103,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       setState(() {
         availableVehicles = res['vehicles'] ?? [];
         if (availableVehicles.isNotEmpty) {
-          selectedDriverPerson = availableVehicles.first['driver_name']?.toString() ?? '';
+          selectedDriverPerson =
+              availableVehicles.first['driver_name']?.toString() ?? '';
         }
       });
     }
@@ -149,112 +158,190 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     }
   }
 
+  Map<String, dynamic>? _findMatchingDoc(List<dynamic> list, List<String> kws) {
+    for (final raw in list) {
+      if (raw is! Map) continue;
+      final name = (raw['name'] ?? raw['type'] ?? raw['doc_type'] ?? '')
+          .toString()
+          .toLowerCase();
+      if (kws.any((kw) => name.contains(kw))) {
+        return Map<String, dynamic>.from(raw);
+      }
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            // Page Header
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('BorderPass Clearance', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.textPrimary)),
-                    Text('Checkpost Pass & Officer Terminal', style: TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w500, fontSize: 12)),
-                  ],
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.borderColor),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(LucideIcons.qrCode, size: 14, color: AppTheme.primary),
-                      SizedBox(width: 4),
-                      Text('Transit QR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-
-            // Mode Toggle
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: AppTheme.borderColor),
-              ),
-              child: Row(
+      body: RefreshIndicator(
+        onRefresh: _fetchMyData,
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Page Header matching QRScanner.jsx lines 269-290
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() => isInspectorMode = false),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        decoration: BoxDecoration(
-                          color: !isInspectorMode ? AppTheme.primary : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Digital B-Pass & Verification',
+                          style: TextStyle(
+                            fontSize: 21,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                            letterSpacing: -0.35,
+                          ),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(LucideIcons.user, size: 16, color: !isInspectorMode ? Colors.white : AppTheme.textSecondary),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Driver B-Pass Card',
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: !isInspectorMode ? Colors.white : AppTheme.textSecondary),
-                            ),
-                          ],
+                        SizedBox(height: 3),
+                        Text(
+                          'Interstate clearance pass & checkpost terminal',
+                          style: TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () => setState(() => isInspectorMode = true),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        decoration: BoxDecoration(
-                          color: isInspectorMode ? AppTheme.slate800 : Colors.transparent,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(LucideIcons.shieldCheck, size: 16, color: isInspectorMode ? Colors.white : AppTheme.textSecondary),
-                            const SizedBox(width: 6),
-                            Text(
-                              'Inspector Plaza',
-                              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: isInspectorMode ? Colors.white : AppTheme.textSecondary),
-                            ),
-                          ],
-                        ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.indigo50,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: AppTheme.primary.withOpacity(0.25),
                       ),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.shield, size: 12, color: AppTheme.primary),
+                        SizedBox(width: 4),
+                        Text(
+                          'Rule 87',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
               ),
-            ),
-            const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
-            if (!isInspectorMode)
-              _buildDriverPass()
-            else
-              _buildInspectorTerminal(),
-            const SizedBox(height: 80),
-          ],
+              // Mode Selector Pill
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: AppTheme.borderColor),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => setState(() => isInspectorMode = false),
+                        borderRadius: BorderRadius.circular(9),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          decoration: BoxDecoration(
+                            color: !isInspectorMode
+                                ? AppTheme.primary
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                LucideIcons.fileText,
+                                size: 15,
+                                color: !isInspectorMode
+                                    ? Colors.white
+                                    : AppTheme.textSecondary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Driver B-Pass Card',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: !isInspectorMode
+                                      ? Colors.white
+                                      : AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => setState(() => isInspectorMode = true),
+                        borderRadius: BorderRadius.circular(9),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          decoration: BoxDecoration(
+                            color: isInspectorMode
+                                ? AppTheme.primaryDark
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                LucideIcons.camera,
+                                size: 15,
+                                color: isInspectorMode
+                                    ? Colors.white
+                                    : AppTheme.textSecondary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'Checkpost Terminal',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                  color: isInspectorMode
+                                      ? Colors.white
+                                      : AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              if (!isInspectorMode)
+                _buildDriverPass()
+              else
+                _buildInspectorTerminal(),
+              const SizedBox(height: 24),
+            ],
+          ),
         ),
       ),
     );
@@ -262,175 +349,229 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
 
   Widget _buildDriverPass() {
     if (isLoadingMyData) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    if (myError != null) {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: AppTheme.borderColor),
-        ),
-        child: Column(
-          children: [
-            const Icon(LucideIcons.alertCircle, color: AppTheme.statusRed, size: 32),
-            const SizedBox(height: 8),
-            Text(myError!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.textSecondary)),
-            const SizedBox(height: 12),
-            OutlinedButton(onPressed: _fetchMyData, child: const Text('Retry')),
-          ],
-        ),
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 48),
+        child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
       );
     }
 
-    final isClear = myCompliance?['compliance_status'] == 'valid';
+    if (myErrorResponse != null) {
+      return BpErrorCard(
+        response: myErrorResponse,
+        fallbackMessage: 'Failed to load clearance pass.',
+        onRetry: _fetchMyData,
+      );
+    }
+
+    final statusStr =
+        (myCompliance?['compliance_status'] ?? 'invalid').toString().toLowerCase();
+    final isClear = statusStr == 'valid';
+    final isExpiring = statusStr == 'expiring';
+
     final qrPayload = json.encode({
-      "vehicleNo": widget.vehicleNo,
-      "status": isClear ? "valid" : "action_needed",
-      "driver": myCompliance?['driver_name'] ?? 'Driver',
+      'vehicleNo': widget.vehicleNo,
       if (myCompliance?['pass_token'] != null)
-        "passToken": myCompliance!['pass_token'],
-      "issuedAt": DateTime.now().toIso8601String()
+        'passToken': myCompliance!['pass_token'],
     });
 
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: AppTheme.borderColor),
-        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 20, offset: Offset(0, 8))],
       ),
       child: Column(
         children: [
-          // National Header
+          // Dark Ministry Pass Header matching QRScanner.jsx
           Container(
-            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
             decoration: const BoxDecoration(
-              gradient: LinearGradient(colors: [AppTheme.slate800, Color(0xFF1E293B)]),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              color: AppTheme.primaryDark,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(13)),
             ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Icon(LucideIcons.shieldCheck, color: Colors.white, size: 18),
-                    SizedBox(width: 8),
-                    Text(
-                      'NATIONAL HIGHWAYS TRANSIT PASS',
-                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w900, letterSpacing: 0.8),
-                    ),
-                  ],
+                const Icon(
+                  LucideIcons.building2,
+                  color: Colors.white,
+                  size: 18,
                 ),
-                Text('SECURE', style: TextStyle(color: Color(0xFF34D399), fontSize: 10, fontWeight: FontWeight.w900)),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'MINISTRY OF ROAD TRANSPORT • INDIA',
+                        style: TextStyle(
+                          color: Color(0xFF94A3B8),
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.6,
+                        ),
+                      ),
+                      Text(
+                        'DIGITAL INTERSTATE BORDER PASS',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                isClear
+                    ? BpStatusBadge.valid('Cleared')
+                    : isExpiring
+                        ? BpStatusBadge.expiring('Caution')
+                        : BpStatusBadge.expired('Action'),
               ],
             ),
           ),
 
           Padding(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(20),
             child: Column(
               children: [
-                // Vehicle Plate
+                // Vehicle Plate Plaque
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 7,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFEF08A),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFCA8A04), width: 1.5),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: const Color(0xFFCA8A04),
+                      width: 1.5,
+                    ),
                   ),
                   child: Text(
                     widget.vehicleNo,
-                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, letterSpacing: 2, color: Colors.black),
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w900,
+                      fontSize: 19,
+                      fontFamily: 'monospace',
+                      letterSpacing: 1.8,
+                      color: AppTheme.primaryDark,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(height: 16),
 
-                // Neutral Black & White QR Code (Clearance color is generated on Officer's device)
+                // Neutral QR code
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: AppTheme.borderColor),
-                    boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10)],
                   ),
                   child: QrImageView(
                     data: qrPayload,
                     version: QrVersions.auto,
-                    size: 180.0,
+                    size: 180,
                     backgroundColor: Colors.white,
+                    eyeStyle: const QrEyeStyle(
+                      eyeShape: QrEyeShape.square,
+                      color: AppTheme.primaryDark,
+                    ),
+                    dataModuleStyle: const QrDataModuleStyle(
+                      dataModuleShape: QrDataModuleShape.square,
+                      color: AppTheme.primaryDark,
+                    ),
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 const Text(
-                  'Single-use online pass (5-min expiry). Offline verification cannot prevent replay without server sync.',
+                  'Neutral single-use checkpost token (5-min expiry). Officer checkpost view determines Green / Yellow / Red clearance on scan.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                    color: AppTheme.textSecondary,
+                    fontSize: 11.5,
+                    height: 1.35,
+                  ),
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 OutlinedButton.icon(
                   onPressed: _issueFreshQrPass,
                   icon: const Icon(LucideIcons.refreshCw, size: 14),
-                  label: const Text('Issue Fresh Single-Use QR', style: TextStyle(fontSize: 12)),
+                  label: const Text('Issue Fresh Single-Use QR'),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
 
-                // Verified Document Checklist
+                // 5-Node Mandatory Statutory Checklist matching QRScanner.jsx
                 Container(
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppTheme.background,
-                    borderRadius: BorderRadius.circular(16),
+                    color: AppTheme.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(10),
                     border: Border.all(color: AppTheme.borderColor),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('COMPLIANCE CHECKLIST', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textSecondary)),
-                      const SizedBox(height: 12),
-                      if (myDocs.isEmpty)
-                        const Text(
-                          'No compliance certificates returned from server yet.',
-                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-                        )
-                      else
-                        ...myDocs.map((d) {
-                          final bool valid = d['status'] == 'valid';
-                          final docLabel = (d['status'] ?? 'invalid').toString().toUpperCase();
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      valid ? LucideIcons.checkCircle2 : LucideIcons.alertTriangle,
-                                      size: 14,
-                                      color: valid ? AppTheme.statusGreen : const Color(0xFFD97706),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      (d['name'] ?? d['type'] ?? 'Document').toString().replaceAll('_', ' '),
-                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                    ),
-                                  ],
-                                ),
-                                Text(
-                                  docLabel,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 11,
-                                    color: valid ? AppTheme.statusGreen : const Color(0xFFD97706),
+                      const Text(
+                        'STATUTORY COMPLIANCE NODES (CENTRAL VAULT)',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ..._mandatoryDocNodes.map((node) {
+                        final match = _findMatchingDoc(
+                          myDocs,
+                          node['keywords'] as List<String>,
+                        );
+                        final String adminSt =
+                            match?['admin_status']?.toString().toLowerCase() ??
+                                '';
+                        final String status =
+                            match?['status']?.toString().toLowerCase() ?? '';
+                        final bool unuploaded = match == null ||
+                            ((match['expiry']?.toString() ?? '') ==
+                                    'Not Uploaded' &&
+                                (match['file_path'] == null ||
+                                    match['file_path'].toString().isEmpty));
+
+                        BpStatusBadge badge;
+                        if (unuploaded) {
+                          badge = BpStatusBadge.pending('Awaiting');
+                        } else if (adminSt == 'rejected') {
+                          badge = BpStatusBadge.expired('Rejected');
+                        } else if (status == 'expired' || status == 'invalid') {
+                          badge = BpStatusBadge.expired('Expired');
+                        } else if (adminSt == 'pending') {
+                          badge = BpStatusBadge.pending('Pending');
+                        } else if (status == 'expiring') {
+                          badge = BpStatusBadge.expiring('Soon');
+                        } else {
+                          badge = BpStatusBadge.valid('Valid');
+                        }
+
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  node['label'].toString(),
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppTheme.textPrimary,
                                   ),
                                 ),
-                              ],
-                            ),
-                          );
-                        }),
+                              ),
+                              badge,
+                            ],
+                          ),
+                        );
+                      }),
                     ],
                   ),
                 ),
@@ -446,16 +587,15 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Camera Viewfinder Plaque
         Container(
           height: 220,
           decoration: BoxDecoration(
-            color: Colors.black,
-            borderRadius: BorderRadius.circular(20),
+            color: AppTheme.primaryDark,
+            borderRadius: BorderRadius.circular(14),
             border: Border.all(color: AppTheme.borderColor),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(13),
             child: Stack(
               children: [
                 MobileScanner(
@@ -463,7 +603,10 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     final List<Barcode> barcodes = capture.barcodes;
                     if (barcodes.isNotEmpty && !isInspecting) {
                       final raw = barcodes.first.rawValue ?? '';
-                      final verifyMatch = RegExp(r'/verify/([^/?#]+)', caseSensitive: false).firstMatch(raw);
+                      final verifyMatch = RegExp(
+                        r'/verify/([^/?#]+)',
+                        caseSensitive: false,
+                      ).firstMatch(raw);
                       if (verifyMatch != null && verifyMatch.group(1) != null) {
                         final uri = Uri.tryParse(raw);
                         final tokenParam = uri?.queryParameters['token'];
@@ -492,20 +635,35 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     width: 140,
                     height: 140,
                     decoration: BoxDecoration(
-                      border: Border.all(color: const Color(0xFF34D399), width: 2),
+                      border: Border.all(
+                        color: AppTheme.secondaryLight,
+                        width: 2,
+                      ),
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
                 ),
                 Positioned(
-                  bottom: 12, left: 16, right: 16,
+                  bottom: 12,
+                  left: 16,
+                  right: 16,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                    decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryDark.withOpacity(0.88),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                     child: const Text(
-                      'Checkpoint Scanner Active • Aim at B-Pass QR',
+                      'Checkpost Camera Active • Point at Driver B-Pass QR',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
@@ -513,44 +671,65 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
 
-        // Quick Vehicle Simulator
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(color: AppTheme.borderColor),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('OR SELECT INCOMING VEHICLE (SIMULATOR)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textSecondary)),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: availableVehicles.map<Widget>((v) {
-                  final String no = v['vehicle_no'] ?? '';
-                  final bool isSelected = inspectedVehicle == no;
-                  return ChoiceChip(
-                    label: Text(no, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: isSelected ? Colors.white : AppTheme.slate800)),
-                    selected: isSelected,
-                    selectedColor: AppTheme.primary,
-                    backgroundColor: AppTheme.background,
-                    onSelected: (_) => _inspectVehicle(no),
-                  );
-                }).toList(),
+              const Text(
+                'OR SELECT YOUR VEHICLE RECORD (SIMULATOR)',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.textSecondary,
+                ),
               ),
+              const SizedBox(height: 10),
+              if (availableVehicles.isEmpty)
+                const Text(
+                  'No vehicles available for inspection.',
+                  style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: availableVehicles.map<Widget>((v) {
+                    final String no = v['vehicle_no']?.toString() ?? '';
+                    final bool isSelected = inspectedVehicle == no;
+                    return ChoiceChip(
+                      label: Text(
+                        no,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 12,
+                          color: isSelected ? Colors.white : AppTheme.textPrimary,
+                        ),
+                      ),
+                      selected: isSelected,
+                      selectedColor: AppTheme.primary,
+                      backgroundColor: AppTheme.surfaceSubtle,
+                      onSelected: (_) => _inspectVehicle(no),
+                    );
+                  }).toList(),
+                ),
             ],
           ),
         ),
         const SizedBox(height: 16),
 
-        // Inspection Dossier
         if (isInspecting)
-          const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator()))
+          const Padding(
+            padding: EdgeInsets.all(28),
+            child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
+          )
         else if (inspectionData != null)
           _buildInspectionDossier(),
       ],
@@ -559,29 +738,14 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
 
   Widget _buildInspectionDossier() {
     if (inspectionData?['status'] == 'error') {
-      return Container(
-        padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: const Color(0xFFFEE2E2),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: const Color(0xFFDC2626), width: 1.5),
-        ),
-        child: Row(
-          children: [
-            const Icon(LucideIcons.shieldAlert, color: AppTheme.statusRed, size: 28),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                inspectionData?['message']?.toString() ?? 'Verification denied.',
-                style: const TextStyle(color: AppTheme.statusRed, fontWeight: FontWeight.w800, fontSize: 13),
-              ),
-            ),
-          ],
-        ),
+      return BpErrorCard(
+        response: inspectionData,
+        fallbackMessage: 'Checkpost verification denied.',
       );
     }
 
-    final String rawStatus = (inspectionData?['compliance_status'] ?? 'invalid').toString();
+    final String rawStatus =
+        (inspectionData?['compliance_status'] ?? 'invalid').toString();
     final bool faceError = faceVerificationResult?['status'] == 'error';
     final bool faceSuccess = faceVerificationResult?['status'] == 'success';
 
@@ -589,49 +753,39 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
         rawStatus == 'invalid' ||
         rawStatus == 'expired' ||
         inspectionDocs.isEmpty ||
-        inspectionDocs.any((d) => d['status'] == 'expired' || d['status'] == 'invalid');
+        inspectionDocs.any(
+          (d) =>
+              d['status'] == 'expired' ||
+              d['status'] == 'invalid' ||
+              d['admin_status'] == 'rejected',
+        );
     final bool hasExpiring = !hasExpired &&
-        (rawStatus == 'expiring' || inspectionDocs.any((d) => d['status'] == 'expiring'));
+        (rawStatus == 'expiring' ||
+            inspectionDocs.any((d) => d['status'] == 'expiring'));
 
     final Color officerBorderColor = hasExpired
-        ? const Color(0xFFDC2626)
-        : (hasExpiring ? const Color(0xFFEAB308) : const Color(0xFF16A34A));
-    final Color officerModuleColor = hasExpired
-        ? const Color(0xFFDC2626)
-        : (hasExpiring ? const Color(0xFFA16207) : const Color(0xFF15803D));
+        ? AppTheme.statusRed
+        : (hasExpiring ? AppTheme.statusYellow : AppTheme.statusGreen);
     final Color officerBg = hasExpired
-        ? const Color(0xFFFEE2E2)
-        : (hasExpiring ? const Color(0xFFFEF9C3) : const Color(0xFFDCFCE7));
-    final String officerTitle = faceError
-        ? 'RED SIGNAL • UNAUTHORIZED DRIVER'
-        : (hasExpired
-            ? 'RED SIGNAL • STOP & INSPECT'
-            : (hasExpiring ? 'YELLOW SIGNAL • EXPIRING SOON' : 'GREEN SIGNAL • WAVE THROUGH'));
-    final String officerAction = faceError
-        ? 'HOLD VEHICLE (DRIVER MISMATCH)'
-        : (hasExpired
-            ? 'EXPIRED OR MISSING CERTIFICATES'
-            : (hasExpiring ? 'CAUTION PASS • RENEWAL DUE' : 'ALL VALID • ZERO WAIT CLEARANCE'));
+        ? AppTheme.statusRedBg
+        : (hasExpiring ? AppTheme.statusYellowBg : AppTheme.statusGreenBg);
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: officerBorderColor, width: 2),
-        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 10)],
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: officerBorderColor, width: 1.8),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Officer-Generated Green / Yellow / Red Checkpost Verdict Banner
           Container(
             padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.only(bottom: 14),
             decoration: BoxDecoration(
               color: officerBg,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: officerBorderColor, width: 1.5),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: officerBorderColor),
             ),
             child: Row(
               children: [
@@ -643,12 +797,22 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     border: Border.all(color: officerBorderColor),
                   ),
                   child: QrImageView(
-                    data: json.encode({"vehicleNo": inspectedVehicle ?? '', "signal": hasExpired ? "RED" : (hasExpiring ? "YELLOW" : "GREEN")}),
+                    data: json.encode({
+                      'vehicleNo': inspectedVehicle ?? '',
+                      'signal':
+                          hasExpired ? 'RED' : (hasExpiring ? 'YELLOW' : 'GREEN'),
+                    }),
                     version: QrVersions.auto,
-                    size: 54.0,
+                    size: 52,
                     backgroundColor: Colors.white,
-                    eyeStyle: QrEyeStyle(eyeShape: QrEyeShape.square, color: officerModuleColor),
-                    dataModuleStyle: QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: officerModuleColor),
+                    eyeStyle: QrEyeStyle(
+                      eyeShape: QrEyeShape.square,
+                      color: officerBorderColor,
+                    ),
+                    dataModuleStyle: QrDataModuleStyle(
+                      dataModuleShape: QrDataModuleShape.square,
+                      color: officerBorderColor,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -656,250 +820,186 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(officerTitle, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w900, color: officerModuleColor)),
+                      Text(
+                        faceError
+                            ? 'RED SIGNAL • DRIVER MISMATCH'
+                            : (hasExpired
+                                ? 'RED SIGNAL • STOP & INSPECT'
+                                : (hasExpiring
+                                    ? 'YELLOW SIGNAL • EXPIRING SOON'
+                                    : 'GREEN SIGNAL • WAVE THROUGH')),
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w800,
+                          color: officerBorderColor,
+                        ),
+                      ),
                       const SizedBox(height: 2),
-                      Text(officerAction, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w900, color: AppTheme.textPrimary)),
+                      Text(
+                        inspectedVehicle ?? '',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'Driver: ${inspectionData?['driver_name'] ?? 'Driver'} • ${inspectionData?['type'] ?? 'Commercial'}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
                     ],
                   ),
                 ),
               ],
             ),
           ),
+          const SizedBox(height: 14),
 
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                inspectedVehicle ?? '',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.slate800),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: officerBg,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  hasExpired ? 'RED • STOP' : (hasExpiring ? 'YELLOW • SOON' : 'GREEN CHANNEL'),
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w900,
-                    color: officerModuleColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'Driver: ${inspectionData?['driver_name'] ?? 'Driver'} • Phone: ${inspectionData?['driver_phone'] ?? '---'}',
-            style: const TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-          ),
-          const Divider(height: 24),
-
-          // Biometric Face Cross-Check Container
+          // Honest Simulated Driver-Vehicle Record Cross-Check
           Container(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: faceError ? AppTheme.statusRed : (faceSuccess ? AppTheme.statusGreen : AppTheme.borderColor),
-                width: (faceError || faceSuccess) ? 1.5 : 1.0,
-              ),
+              color: AppTheme.surfaceSubtle,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppTheme.borderColor),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(LucideIcons.userCheck, size: 16, color: faceError ? AppTheme.statusRed : (faceSuccess ? AppTheme.statusGreen : AppTheme.primary)),
-                        const SizedBox(width: 6),
-                        const Expanded(
-                          child: Text(
-                            'Driver Association Check (Simulated)',
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
-                          ),
-                        ),
-                      ],
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: faceError ? const Color(0xFFFEE2E2) : (faceSuccess ? const Color(0xFFD1FAE5) : const Color(0xFFEEF2FF)),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        faceError ? 'MISMATCH' : (faceSuccess ? 'MATCHED' : 'DEMO CHECK'),
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w900,
-                          color: faceError ? AppTheme.statusRed : (faceSuccess ? AppTheme.statusGreen : AppTheme.primary),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
                 const Text(
-                  'Checks driver-to-vehicle database assignment only (no biometric camera verification).',
-                  style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                  'Driver Assignment Check (Simulated DB Lookup)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'Verifies driver-to-vehicle database record only (no camera biometrics).',
+                  style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
                 ),
                 const SizedBox(height: 8),
-                const Text('SELECT DRIVER RECORD (DEMO CHECK):', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.borderColor),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: availableVehicles.any((v) => (v['driver_name'] ?? '').toString().toLowerCase() == selectedDriverPerson.toLowerCase())
-                          ? availableVehicles.firstWhere((v) => (v['driver_name'] ?? '').toString().toLowerCase() == selectedDriverPerson.toLowerCase())['driver_name']
-                          : (availableVehicles.isNotEmpty ? availableVehicles.first['driver_name'] : selectedDriverPerson),
-                      items: availableVehicles.map<DropdownMenuItem<String>>((v) {
-                        final dName = v['driver_name'] ?? 'Driver';
-                        final vNo = v['vehicle_no'] ?? '';
-                        return DropdownMenuItem<String>(
-                          value: dName,
-                          child: Text('$dName (Registered for $vNo)', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-                        );
-                      }).toList(),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() {
-                            selectedDriverPerson = val;
-                            faceVerificationResult = null;
-                          });
-                        }
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                if (isVerifyingFace)
-                  const Center(child: Padding(padding: EdgeInsets.symmetric(vertical: 8), child: CircularProgressIndicator(strokeWidth: 2)))
-                else if (faceVerificationResult == null)
-                  ElevatedButton.icon(
-                    onPressed: _performFaceVerification,
-                    icon: const Icon(LucideIcons.userCheck, size: 16),
-                    label: const Text('Check Driver-Vehicle Record (Demo)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size(double.infinity, 38),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                  ),
-                if (faceError) ...[
-                  Container(
-                    margin: const EdgeInsets.only(top: 8),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFEE2E2),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFFCA5A5)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(LucideIcons.shieldAlert, size: 16, color: AppTheme.statusRed),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Driver-Vehicle Mismatch', style: TextStyle(fontWeight: FontWeight.w900, color: AppTheme.statusRed, fontSize: 12)),
-                              const SizedBox(height: 2),
-                              Text(faceVerificationResult?['message'] ?? '', style: const TextStyle(fontSize: 11, color: Color(0xFF991B1B), fontWeight: FontWeight.w600)),
-                            ],
-                          ),
+                if (availableVehicles.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    value: availableVehicles.any(
+                      (v) =>
+                          (v['driver_name'] ?? '').toString().toLowerCase() ==
+                          selectedDriverPerson.toLowerCase(),
+                    )
+                        ? availableVehicles.firstWhere(
+                            (v) =>
+                                (v['driver_name'] ?? '')
+                                    .toString()
+                                    .toLowerCase() ==
+                                selectedDriverPerson.toLowerCase(),
+                          )['driver_name']?.toString()
+                        : availableVehicles.first['driver_name']?.toString(),
+                    items: availableVehicles.map<DropdownMenuItem<String>>((v) {
+                      final dName = v['driver_name']?.toString() ?? 'Driver';
+                      final vNo = v['vehicle_no']?.toString() ?? '';
+                      return DropdownMenuItem<String>(
+                        value: dName,
+                        child: Text(
+                          '$dName ($vNo)',
+                          style: const TextStyle(fontSize: 12.5),
                         ),
-                      ],
-                    ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          selectedDriverPerson = val;
+                          faceVerificationResult = null;
+                        });
+                      }
+                    },
                   ),
-                  const SizedBox(height: 6),
+                const SizedBox(height: 8),
+                if (isVerifyingFace)
+                  const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                else
                   OutlinedButton.icon(
                     onPressed: _performFaceVerification,
-                    icon: const Icon(LucideIcons.refreshCw, size: 14),
-                    label: const Text('Re-Check Driver Record', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(double.infinity, 32),
-                      foregroundColor: AppTheme.statusRed,
-                      side: const BorderSide(color: AppTheme.statusRed),
+                    icon: const Icon(LucideIcons.userCheck, size: 15),
+                    label: const Text('Run Driver Record Check (Demo)'),
+                  ),
+                if (faceError || faceSuccess) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    faceVerificationResult?['message']?.toString() ?? '',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: faceError
+                          ? AppTheme.statusRed
+                          : AppTheme.statusGreen,
                     ),
                   ),
                 ],
-                if (faceSuccess)
-                  Container(
-                    margin: const EdgeInsets.only(top: 8),
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFD1FAE5),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFF6EE7B7)),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Icon(LucideIcons.checkCircle2, size: 16, color: AppTheme.statusGreen),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text('Driver Assignment Matched', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF065F46), fontSize: 12)),
-                              const SizedBox(height: 2),
-                              Text(faceVerificationResult?['message'] ?? '', style: const TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.w600)),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
               ],
             ),
           ),
+          const SizedBox(height: 14),
 
-          const SizedBox(height: 18),
-          const Text('VERIFIED CREDENTIALS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textSecondary)),
+          const Text(
+            'DOCUMENT VALIDITY VERIFICATION',
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textSecondary,
+            ),
+          ),
           const SizedBox(height: 8),
           ...inspectionDocs.map((d) {
-            final valid = d['status'] == 'valid';
+            final valid = d['status'] == 'valid' &&
+                d['admin_status'] != 'rejected';
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text((d['name'] ?? d['type'] ?? 'Doc').toString().replaceAll('_', ' '), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                  Text(valid ? 'Valid' : 'Action Needed', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11, color: valid ? AppTheme.statusGreen : const Color(0xFFD97706))),
+                  Expanded(
+                    child: Text(
+                      (d['name'] ?? d['type'] ?? 'Certificate').toString(),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                  ),
+                  valid
+                      ? BpStatusBadge.valid('Valid')
+                      : BpStatusBadge.expired('Action Needed'),
                 ],
               ),
             );
           }),
-          const SizedBox(height: 20),
+          const SizedBox(height: 14),
           ElevatedButton.icon(
-            onPressed: (isCleared || faceError) ? null : () => setState(() => isCleared = true),
-            icon: Icon(faceError ? LucideIcons.shieldAlert : LucideIcons.check, size: 18),
+            onPressed: (isCleared || faceError)
+                ? null
+                : () => setState(() => isCleared = true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: faceError
+                  ? AppTheme.statusRed
+                  : (isCleared ? AppTheme.statusGreen : AppTheme.primary),
+              minimumSize: const Size(double.infinity, 44),
+            ),
+            icon: Icon(
+              faceError ? LucideIcons.shieldAlert : LucideIcons.check,
+              size: 17,
+            ),
             label: Text(
               faceError
-                  ? 'Transit Blocked - Driver Assignment Mismatch'
-                  : (isCleared ? 'Transit Cleared & Authorized' : 'Approve & Clear Checkpoint Entry'),
-              style: const TextStyle(fontWeight: FontWeight.w900),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: faceError ? AppTheme.statusRed : (isCleared ? AppTheme.statusGreen : AppTheme.primary),
-              foregroundColor: Colors.white,
-              minimumSize: const Size(double.infinity, 48),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ? 'Transit Blocked — Driver Mismatch'
+                  : (isCleared
+                      ? 'Transit Cleared at Checkpost'
+                      : 'Approve & Clear Checkpoint Entry'),
             ),
           ),
         ],

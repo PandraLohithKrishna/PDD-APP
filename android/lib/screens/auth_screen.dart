@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class AuthScreen extends StatefulWidget {
   final void Function(Map<String, dynamic>) onLoginSuccess;
@@ -53,7 +55,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
   String? _validateDriverPassword(String pw) {
     if (pw.length < 8) {
-      return 'Password must be at least 8 characters.';
+      return 'Password must be at least 8 characters with letters and numbers.';
     }
     if (!RegExp(r'[A-Za-z]').hasMatch(pw) || !RegExp(r'[0-9]').hasMatch(pw)) {
       return 'Password must contain at least one letter and one number.';
@@ -69,7 +71,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
     if (phoneDigits.length != 10) {
       setState(() {
-        errorMessage = 'Enter a valid 10-digit mobile number.';
+        errorMessage = 'Please enter a valid 10-digit mobile number.';
         infoMessage = null;
       });
       return;
@@ -77,7 +79,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
     if (password.isEmpty) {
       setState(() {
-        errorMessage = 'Password is required.';
+        errorMessage = 'Password is required to sign in.';
         infoMessage = null;
       });
       return;
@@ -87,7 +89,7 @@ class _AuthScreenState extends State<AuthScreen> {
       if (name.isEmpty || vehicle.isEmpty) {
         setState(() {
           errorMessage =
-              'Driver name and vehicle registration number are required.';
+              'Driver name and commercial vehicle plate number are required.';
           infoMessage = null;
         });
         return;
@@ -177,7 +179,7 @@ class _AuthScreenState extends State<AuthScreen> {
 
     if (username.isEmpty || password.isEmpty) {
       setState(() {
-        errorMessage = 'Admin username and password are required.';
+        errorMessage = 'Admin username and clearance password are required.';
         infoMessage = null;
       });
       return;
@@ -217,122 +219,186 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() {
         errorMessage = res['message']?.toString() ??
             res['error']?.toString() ??
-            'Invalid administrator credentials.';
+            'Invalid administrator clearance credentials.';
       });
     }
+  }
+
+  InputDecoration _darkInputDecoration({
+    required String label,
+    required String hint,
+    required IconData icon,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label,
+      hintText: hint,
+      filled: true,
+      fillColor: AppTheme.primaryDark,
+      labelStyle: const TextStyle(
+        color: Color(0xFF94A3B8),
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+      ),
+      hintStyle: const TextStyle(color: Color(0xFF64748B), fontSize: 13),
+      prefixIcon: Icon(icon, size: 17, color: const Color(0xFF64748B)),
+      suffixIcon: suffixIcon,
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0x26E5E9F0)),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(
+          color: isAdminPortal ? AppTheme.warmAccent : AppTheme.primary,
+          width: 1.5,
+        ),
+      ),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.background,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: 16),
-              Center(
-                child: Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: isAdminPortal ? AppTheme.slate800 : AppTheme.primary,
-                    borderRadius: BorderRadius.circular(20),
-                    boxShadow: [
-                      BoxShadow(
-                        color: (isAdminPortal
-                                ? AppTheme.slate800
-                                : AppTheme.primary)
-                            .withOpacity(0.28),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
-                      )
-                    ],
-                  ),
-                  child: Icon(
-                    isAdminPortal ? LucideIcons.shieldCheck : LucideIcons.shield,
-                    color: Colors.white,
-                    size: 32,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'BorderPass',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 4),
-              const Text(
-                'Unified Transit Clearance',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: AppTheme.textSecondary),
-              ),
-              const SizedBox(height: 24),
-
-              // Portal Role Switcher (Driver vs RTO Admin)
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.slate100,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: AppTheme.borderColor),
-                ),
-                child: Row(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: RadialGradient(
+            center: Alignment.center,
+            radius: 1.15,
+            colors: [AppTheme.darkSurface, AppTheme.primaryDark],
+          ),
+        ),
+        child: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 24),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: _portalTab(
-                        label: 'Driver Portal',
-                        icon: LucideIcons.truck,
-                        selected: !isAdminPortal,
-                        onTap: () => setState(() {
-                          isAdminPortal = false;
-                          errorMessage = null;
-                          infoMessage = null;
-                        }),
+                    Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1A2333),
+                        borderRadius: BorderRadius.circular(18),
+                        border: Border.all(color: const Color(0x1FE5E9F0)),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x66000000),
+                            blurRadius: 28,
+                            offset: Offset(0, 12),
+                          ),
+                        ],
                       ),
-                    ),
-                    Expanded(
-                      child: _portalTab(
-                        label: 'RTO Admin',
-                        icon: LucideIcons.lock,
-                        selected: isAdminPortal,
-                        onTap: () => setState(() {
-                          isAdminPortal = true;
-                          errorMessage = null;
-                          infoMessage = null;
-                        }),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          // Brand Header matching website/src/pages/Auth.jsx
+                          Center(
+                            child: Container(
+                              width: 52,
+                              height: 52,
+                              decoration: BoxDecoration(
+                                color: isAdminPortal
+                                    ? AppTheme.warmAccent
+                                    : AppTheme.primary,
+                                borderRadius: BorderRadius.circular(14),
+                              ),
+                              child: Icon(
+                                isAdminPortal
+                                    ? LucideIcons.shieldCheck
+                                    : LucideIcons.truck,
+                                color: isAdminPortal
+                                    ? AppTheme.primaryDark
+                                    : Colors.white,
+                                size: 26,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'BorderPass',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w900,
+                              color: Colors.white,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          const Text(
+                            'Unified Transit Clearance',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
 
-              Container(
-                padding: const EdgeInsets.all(24),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(24),
-                  border: Border.all(color: AppTheme.borderColor),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.03),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    )
+                          // Unified Role Selector (Driver vs RTO Admin)
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: AppTheme.primaryDark.withOpacity(0.85),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0x1FE5E9F0),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: _portalTab(
+                                    label: 'Driver Portal',
+                                    icon: LucideIcons.truck,
+                                    selected: !isAdminPortal,
+                                    activeBg: AppTheme.primary,
+                                    activeFg: Colors.white,
+                                    onTap: () => setState(() {
+                                      isAdminPortal = false;
+                                      errorMessage = null;
+                                      infoMessage = null;
+                                    }),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: _portalTab(
+                                    label: 'RTO Admin',
+                                    icon: LucideIcons.shield,
+                                    selected: isAdminPortal,
+                                    activeBg: AppTheme.warmAccent,
+                                    activeFg: AppTheme.primaryDark,
+                                    onTap: () => setState(() {
+                                      isAdminPortal = true;
+                                      errorMessage = null;
+                                      infoMessage = null;
+                                    }),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+
+                          if (isAdminPortal)
+                            _buildAdminCard()
+                          else
+                            _buildDriverCard(),
+                        ],
+                      ),
+                    ),
+                    if (!kReleaseMode) ...[
+                      const SizedBox(height: 16),
+                      const DebugConnectionDiagnostic(darkSurface: true),
+                    ],
                   ],
                 ),
-                child: isAdminPortal ? _buildAdminCard() : _buildDriverCard(),
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -343,41 +409,37 @@ class _AuthScreenState extends State<AuthScreen> {
     required String label,
     required IconData icon,
     required bool selected,
+    required Color activeBg,
+    required Color activeFg,
     required VoidCallback onTap,
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(8),
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
         decoration: BoxDecoration(
-          color: selected ? Colors.white : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  )
-                ]
-              : null,
+          color: selected ? activeBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
         ),
         child: Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Icon(
               icon,
-              size: 16,
-              color: selected ? AppTheme.primary : AppTheme.textSecondary,
+              size: 15,
+              color: selected ? activeFg : const Color(0xFF94A3B8),
             ),
             const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: selected ? AppTheme.textPrimary : AppTheme.textSecondary,
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: selected ? activeFg : const Color(0xFF94A3B8),
+                ),
               ),
             ),
           ],
@@ -390,110 +452,114 @@ class _AuthScreenState extends State<AuthScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          isLogin ? 'Driver Sign In' : 'Register Fleet Vehicle',
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-            color: AppTheme.textPrimary,
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          isLogin
-              ? 'Sign in with your 10-digit mobile number and password'
-              : 'Create a password-protected driver profile and register your vehicle',
-          style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-        ),
-        const SizedBox(height: 18),
-        if (!isLogin) ...[
-          _buildInput('Driver Full Name', _nameCtrl, LucideIcons.user),
-          const SizedBox(height: 14),
-        ],
-        _buildInput(
-          '10-Digit Mobile Number',
-          _phoneCtrl,
-          LucideIcons.phone,
-          keyboardType: TextInputType.phone,
-        ),
-        const SizedBox(height: 14),
-        TextField(
-          controller: _driverPassCtrl,
-          obscureText: obscureDriverPassword,
-          decoration: InputDecoration(
-            labelText: isLogin
-                ? 'Password'
-                : 'Password (8+ chars, letters & numbers)',
-            prefixIcon: const Icon(LucideIcons.keyRound, size: 18),
-            suffixIcon: IconButton(
-              icon: Icon(
-                obscureDriverPassword ? LucideIcons.eye : LucideIcons.eyeOff,
-                size: 18,
-              ),
-              onPressed: () => setState(
-                () => obscureDriverPassword = !obscureDriverPassword,
-              ),
-            ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppTheme.borderColor),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppTheme.borderColor),
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 14,
+        // Sub-mode tabs matching Auth.jsx ("Sign In Existing Driver" | "Register New Vehicle")
+        Container(
+          padding: const EdgeInsets.only(bottom: 10),
+          decoration: const BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: Color(0x1FE5E9F0)),
             ),
           ),
+          child: Row(
+            children: [
+              Expanded(
+                child: InkWell(
+                  onTap: () => setState(() {
+                    isLogin = true;
+                    errorMessage = null;
+                    infoMessage = null;
+                  }),
+                  child: Text(
+                    'Sign In Existing Driver',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: isLogin ? FontWeight.w800 : FontWeight.w600,
+                      color: isLogin
+                          ? AppTheme.primaryLight
+                          : const Color(0xFF94A3B8),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: InkWell(
+                  onTap: () => setState(() {
+                    isLogin = false;
+                    errorMessage = null;
+                    infoMessage = null;
+                  }),
+                  child: Text(
+                    'Register New Vehicle',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: !isLogin ? FontWeight.w800 : FontWeight.w600,
+                      color: !isLogin
+                          ? AppTheme.primaryLight
+                          : const Color(0xFF94A3B8),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
+        const SizedBox(height: 16),
+
         if (!isLogin) ...[
-          const SizedBox(height: 14),
           TextField(
-            controller: _confirmPassCtrl,
-            obscureText: obscureDriverPassword,
-            decoration: InputDecoration(
-              labelText: 'Confirm Password',
-              prefixIcon: const Icon(LucideIcons.shieldCheck, size: 18),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: AppTheme.borderColor),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: const BorderSide(color: AppTheme.borderColor),
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 14,
-              ),
+            controller: _nameCtrl,
+            style: const TextStyle(color: Colors.white, fontSize: 14),
+            decoration: _darkInputDecoration(
+              label: 'Driver Full Name *',
+              hint: 'e.g. Ramesh Singh',
+              icon: LucideIcons.user,
             ),
           ),
+          const SizedBox(height: 12),
         ],
-        const SizedBox(height: 14),
-        _buildInput(
-          isLogin
-              ? 'Vehicle Number (optional if single vehicle)'
-              : 'Vehicle Plate (e.g. MH 01 AB 1234)',
-          _vehicleCtrl,
-          LucideIcons.truck,
-          textCapitalization: TextCapitalization.characters,
+
+        TextField(
+          controller: _phoneCtrl,
+          keyboardType: TextInputType.phone,
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: _darkInputDecoration(
+            label: 'Registered Mobile Number *',
+            hint: '10-digit mobile number',
+            icon: LucideIcons.phone,
+          ),
         ),
+        const SizedBox(height: 12),
+
+        TextField(
+          controller: _vehicleCtrl,
+          textCapitalization: TextCapitalization.characters,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontFamily: 'monospace',
+            fontWeight: FontWeight.w800,
+          ),
+          decoration: _darkInputDecoration(
+            label: isLogin
+                ? 'Commercial Vehicle Plate (optional if 1 vehicle)'
+                : 'Commercial Vehicle Plate Number *',
+            hint: 'e.g. MH 01 AB 1234',
+            icon: LucideIcons.truck,
+          ),
+        ),
+
         if (!isLogin) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             value: _truckType,
-            decoration: InputDecoration(
-              labelText: 'Vehicle Category',
-              prefixIcon: const Icon(LucideIcons.layers, size: 18),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-              ),
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 14,
-              ),
+            dropdownColor: const Color(0xFF1A2333),
+            style: const TextStyle(color: Colors.white, fontSize: 14),
+            decoration: _darkInputDecoration(
+              label: 'Vehicle Classification *',
+              hint: 'Select vehicle class',
+              icon: LucideIcons.layers,
             ),
             items: _vehicleCategories
                 .map((e) => DropdownMenuItem(value: e, child: Text(e)))
@@ -503,56 +569,83 @@ class _AuthScreenState extends State<AuthScreen> {
             },
           ),
         ],
-        if (errorMessage != null) ...[
-          const SizedBox(height: 14),
-          _buildErrorBanner(errorMessage!),
-        ],
-        if (infoMessage != null) ...[
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppTheme.indigo50,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.primary.withOpacity(0.25)),
+        const SizedBox(height: 12),
+
+        TextField(
+          controller: _driverPassCtrl,
+          obscureText: obscureDriverPassword,
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: _darkInputDecoration(
+            label: isLogin
+                ? 'Security Password *'
+                : 'Security Password (8+ chars, letters & numbers) *',
+            hint: 'Account password',
+            icon: LucideIcons.lock,
+            suffixIcon: IconButton(
+              icon: Icon(
+                obscureDriverPassword ? LucideIcons.eye : LucideIcons.eyeOff,
+                size: 17,
+                color: const Color(0xFF94A3B8),
+              ),
+              onPressed: () => setState(
+                () => obscureDriverPassword = !obscureDriverPassword,
+              ),
             ),
-            child: Text(
-              infoMessage!,
-              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 12),
+          ),
+        ),
+
+        if (!isLogin) ...[
+          const SizedBox(height: 12),
+          TextField(
+            controller: _confirmPassCtrl,
+            obscureText: obscureDriverPassword,
+            style: const TextStyle(color: Colors.white, fontSize: 14),
+            decoration: _darkInputDecoration(
+              label: 'Confirm Password *',
+              hint: 'Re-enter password',
+              icon: LucideIcons.shieldCheck,
             ),
           ),
         ],
-        const SizedBox(height: 20),
-        ElevatedButton(
+
+        if (errorMessage != null) ...[
+          const SizedBox(height: 12),
+          _buildDarkFeedbackBanner(errorMessage!, isError: true),
+        ],
+        if (infoMessage != null) ...[
+          const SizedBox(height: 12),
+          _buildDarkFeedbackBanner(infoMessage!, isError: false),
+        ],
+
+        const SizedBox(height: 18),
+        ElevatedButton.icon(
           onPressed: loading ? null : _submitDriver,
           style: ElevatedButton.styleFrom(
             backgroundColor: AppTheme.primary,
             foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 15),
+            padding: const EdgeInsets.symmetric(vertical: 14),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(10),
             ),
-            elevation: 0,
           ),
-          child: loading
+          icon: loading
               ? const SizedBox(
-                  height: 20,
-                  width: 20,
+                  height: 17,
+                  width: 17,
                   child: CircularProgressIndicator(
                     color: Colors.white,
                     strokeWidth: 2,
                   ),
                 )
-              : Text(
-                  isLogin
-                      ? 'Continue to Command Center'
-                      : 'Register & Continue',
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+              : const Icon(LucideIcons.arrowRight, size: 17),
+          label: Text(
+            loading
+                ? 'Authenticating...'
+                : (isLogin ? 'Sign In to Driver Fleet' : 'Register & Enter Fleet'),
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+          ),
         ),
+
         if (isLogin) ...[
           const SizedBox(height: 8),
           TextButton(
@@ -560,30 +653,13 @@ class _AuthScreenState extends State<AuthScreen> {
             child: const Text(
               'Forgot password or legacy phone account?',
               style: TextStyle(
-                color: AppTheme.textSecondary,
+                color: Color(0xFF94A3B8),
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
           ),
         ],
-        const SizedBox(height: 4),
-        TextButton(
-          onPressed: () => setState(() {
-            isLogin = !isLogin;
-            errorMessage = null;
-            infoMessage = null;
-          }),
-          child: Text(
-            isLogin
-                ? 'New driver or fleet? Register vehicle'
-                : 'Already registered? Sign in instead',
-            style: const TextStyle(
-              color: AppTheme.primary,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
       ],
     );
   }
@@ -595,123 +671,115 @@ class _AuthScreenState extends State<AuthScreen> {
         const Text(
           'RTO Officer Sign In',
           style: TextStyle(
-            fontSize: 20,
+            fontSize: 18,
             fontWeight: FontWeight.w800,
-            color: AppTheme.textPrimary,
+            color: Colors.white,
           ),
         ),
         const SizedBox(height: 4),
         const Text(
-          'Restricted regulatory console verified via backend session tokens',
-          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          'Authorized surveillance console verified via backend session tokens',
+          style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
         ),
-        const SizedBox(height: 18),
-        _buildInput('Admin Username', _adminUserCtrl, LucideIcons.userCheck),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
+        TextField(
+          controller: _adminUserCtrl,
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: _darkInputDecoration(
+            label: 'RTO Authority ID / Username *',
+            hint: 'e.g. admin',
+            icon: LucideIcons.building2,
+          ),
+        ),
+        const SizedBox(height: 12),
         TextField(
           controller: _adminPassCtrl,
           obscureText: obscureAdminPassword,
-          decoration: InputDecoration(
-            labelText: 'Administrator Password',
-            prefixIcon: const Icon(LucideIcons.keyRound, size: 18),
+          style: const TextStyle(color: Colors.white, fontSize: 14),
+          decoration: _darkInputDecoration(
+            label: 'Clearance Password *',
+            hint: 'Enter security password',
+            icon: LucideIcons.keyRound,
             suffixIcon: IconButton(
               icon: Icon(
                 obscureAdminPassword ? LucideIcons.eye : LucideIcons.eyeOff,
-                size: 18,
+                size: 17,
+                color: const Color(0xFF94A3B8),
               ),
               onPressed: () => setState(
                 () => obscureAdminPassword = !obscureAdminPassword,
               ),
             ),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppTheme.borderColor),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(14),
-              borderSide: const BorderSide(color: AppTheme.borderColor),
-            ),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: 14,
-            ),
           ),
         ),
         if (errorMessage != null) ...[
-          const SizedBox(height: 14),
-          _buildErrorBanner(errorMessage!),
+          const SizedBox(height: 12),
+          _buildDarkFeedbackBanner(errorMessage!, isError: true),
         ],
-        const SizedBox(height: 20),
-        ElevatedButton(
+        const SizedBox(height: 18),
+        ElevatedButton.icon(
           onPressed: loading ? null : _submitAdmin,
           style: ElevatedButton.styleFrom(
-            backgroundColor: AppTheme.slate800,
-            foregroundColor: Colors.white,
-            padding: const EdgeInsets.symmetric(vertical: 15),
+            backgroundColor: AppTheme.warmAccent,
+            foregroundColor: AppTheme.primaryDark,
+            padding: const EdgeInsets.symmetric(vertical: 14),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
+              borderRadius: BorderRadius.circular(10),
             ),
-            elevation: 0,
           ),
-          child: loading
+          icon: loading
               ? const SizedBox(
-                  height: 20,
-                  width: 20,
+                  height: 17,
+                  width: 17,
                   child: CircularProgressIndicator(
-                    color: Colors.white,
+                    color: AppTheme.primaryDark,
                     strokeWidth: 2,
                   ),
                 )
-              : const Text(
-                  'Authenticate Officer Session',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                ),
+              : const Icon(LucideIcons.arrowRight, size: 17),
+          label: Text(
+            loading ? 'Authenticating...' : 'Authenticate Admin Authority',
+            style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildErrorBanner(String msg) {
+  Widget _buildDarkFeedbackBanner(String msg, {required bool isError}) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(11),
       decoration: BoxDecoration(
-        color: const Color(0xFFFEF2F2),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFFECACA)),
+        color: isError
+            ? const Color(0x26EF4444)
+            : AppTheme.primary.withOpacity(0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: isError
+              ? const Color(0x66EF4444)
+              : AppTheme.primaryLight.withOpacity(0.45),
+        ),
       ),
-      child: Text(
-        msg,
-        style: const TextStyle(color: AppTheme.statusRed, fontSize: 12),
-      ),
-    );
-  }
-
-  Widget _buildInput(
-    String label,
-    TextEditingController ctrl,
-    IconData icon, {
-    TextInputType keyboardType = TextInputType.text,
-    TextCapitalization textCapitalization = TextCapitalization.none,
-  }) {
-    return TextField(
-      controller: ctrl,
-      keyboardType: keyboardType,
-      textCapitalization: textCapitalization,
-      decoration: InputDecoration(
-        labelText: label,
-        prefixIcon: Icon(icon, size: 18),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppTheme.borderColor),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: AppTheme.borderColor),
-        ),
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 14,
-        ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isError ? LucideIcons.alertCircle : LucideIcons.info,
+            size: 16,
+            color: isError ? const Color(0xFFFCA5A5) : AppTheme.primaryLight,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              msg,
+              style: TextStyle(
+                color: isError ? const Color(0xFFFCA5A5) : Colors.white,
+                fontSize: 12,
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

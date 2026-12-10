@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import 'secure_vault.dart';
@@ -88,14 +88,21 @@ class ApiService {
       return decoded;
     }
 
-    final message = decoded['message']?.toString() ??
-        decoded['error']?.toString() ??
-        '$defaultError (HTTP ${response.statusCode})';
+    final bool isAuthError =
+        response.statusCode == 401 || response.statusCode == 403;
+    final String? serverMsg =
+        decoded['message']?.toString() ?? decoded['error']?.toString();
+    final String message = (serverMsg != null && serverMsg.trim().isNotEmpty)
+        ? serverMsg.trim()
+        : (response.statusCode == 401
+            ? 'Session expired or invalid credentials. Please sign in again.'
+            : '$defaultError (HTTP ${response.statusCode})');
     return {
       ...decoded,
       'status': 'error',
       'offline': false,
-      'unauthorized': response.statusCode == 401 || response.statusCode == 403,
+      'unauthorized': isAuthError,
+      'errorType': isAuthError ? 'auth' : 'server',
       'statusCode': response.statusCode,
       'message': message,
       'error': message,
@@ -103,12 +110,65 @@ class ApiService {
   }
 
   static Map<String, dynamic> _offlineError(Object error) {
+    final bool isTimeout = error is TimeoutException;
+    final String message = kReleaseMode
+        ? (isTimeout
+            ? 'Request timed out. Check your internet connection and retry.'
+            : 'Cannot connect to BorderPass server. Check your internet connection.')
+        : (isTimeout
+            ? 'Request timed out contacting $baseUrl. Ensure Flask is running and adb reverse is active if using USB.'
+            : 'Cannot connect to backend at $baseUrl. For a USB phone run adb reverse tcp:5000 tcp:5000 with --dart-define=API_ENV=local.');
     return {
       'status': 'error',
       'offline': true,
-      'message': 'Unable to reach server at $baseUrl. Check your connection.',
+      'unauthorized': false,
+      'errorType': 'connection',
+      'message': message,
       'error': error.toString(),
     };
+  }
+
+  /// Debug-only reachability check (`GET /api/health`). Returns disabled in release builds.
+  static Future<Map<String, dynamic>> checkBackendHealth() async {
+    if (kReleaseMode) {
+      return const {'reachable': false, 'disabled': true};
+    }
+    try {
+      final response = await _client
+          .get(
+            Uri.parse('$baseUrl/health'),
+            headers: const {'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 5));
+      Map<String, dynamic> decoded = {};
+      if (response.bodyBytes.isNotEmpty) {
+        try {
+          final raw = jsonDecode(utf8.decode(response.bodyBytes));
+          if (raw is Map<String, dynamic>) decoded = raw;
+        } catch (_) {}
+      }
+      final reachable = response.statusCode >= 200 && response.statusCode < 300;
+      return {
+        'reachable': reachable,
+        'statusCode': response.statusCode,
+        'baseUrl': baseUrl,
+        'modeLabel': ApiConfig.modeLabel,
+        'database': decoded['database']?.toString() ?? (reachable ? 'connected' : 'unknown'),
+        'message': reachable
+            ? 'Backend reachable (${decoded['database'] ?? 'ok'})'
+            : 'Backend responded HTTP ${response.statusCode}',
+      };
+    } catch (e) {
+      return {
+        'reachable': false,
+        'baseUrl': baseUrl,
+        'modeLabel': ApiConfig.modeLabel,
+        'database': 'unreachable',
+        'message': e is TimeoutException
+            ? 'Connection timed out'
+            : 'Connection failed (${e.runtimeType})',
+      };
+    }
   }
 
   static Future<Map<String, dynamic>> _get(

@@ -2,11 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class WalletScreen extends StatefulWidget {
   final String vehicleNo;
+  final VoidCallback? onSessionExpired;
 
-  const WalletScreen({super.key, required this.vehicleNo});
+  const WalletScreen({
+    super.key,
+    required this.vehicleNo,
+    this.onSessionExpired,
+  });
 
   @override
   State<WalletScreen> createState() => _WalletScreenState();
@@ -14,9 +20,8 @@ class WalletScreen extends StatefulWidget {
 
 class _WalletScreenState extends State<WalletScreen> {
   bool loading = true;
-  bool isOffline = false;
   bool paymentProviderConfigured = false;
-  String? errorMessage;
+  Map<String, dynamic>? errorResponse;
   double balance = 0;
   List<Map<String, dynamic>> transactions = [];
 
@@ -29,8 +34,7 @@ class _WalletScreenState extends State<WalletScreen> {
   Future<void> _fetchWallet() async {
     setState(() {
       loading = true;
-      errorMessage = null;
-      isOffline = false;
+      errorResponse = null;
     });
 
     final res = await ApiService.getWalletBalance(widget.vehicleNo);
@@ -54,8 +58,7 @@ class _WalletScreenState extends State<WalletScreen> {
       });
     } else {
       setState(() {
-        isOffline = res['offline'] == true;
-        errorMessage = res['message']?.toString() ?? 'Failed to load wallet.';
+        errorResponse = res;
         loading = false;
       });
     }
@@ -78,19 +81,16 @@ class _WalletScreenState extends State<WalletScreen> {
             children: [
               const Text(
                 'No payment gateway is configured. Credits apply only to a simulated demo ledger (no real money).',
-                style: TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+                style: TextStyle(fontSize: 11.5, color: AppTheme.textSecondary),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: amountCtrl,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'Demo Credit Amount (₹)',
-                  prefixIcon: const Icon(LucideIcons.indianRupee, size: 18),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                  prefixIcon: Icon(LucideIcons.indianRupee, size: 17),
                 ),
               ),
               const SizedBox(height: 10),
@@ -169,7 +169,10 @@ class _WalletScreenState extends State<WalletScreen> {
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
                     )
                   : const Text('Confirm Demo Credit'),
             ),
@@ -198,11 +201,8 @@ class _WalletScreenState extends State<WalletScreen> {
             children: [
               TextField(
                 controller: locationCtrl,
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'Checkpost / Toll Plaza',
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -210,12 +210,9 @@ class _WalletScreenState extends State<WalletScreen> {
                 controller: amountCtrl,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
-                decoration: InputDecoration(
+                decoration: const InputDecoration(
                   labelText: 'Fee Amount (₹)',
-                  prefixIcon: const Icon(LucideIcons.indianRupee, size: 18),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
+                  prefixIcon: Icon(LucideIcons.indianRupee, size: 17),
                 ),
               ),
               if (dialogError != null) ...[
@@ -269,7 +266,8 @@ class _WalletScreenState extends State<WalletScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
                             content: Text(
-                              res['message']?.toString() ?? 'Ledger deduction recorded.',
+                              res['message']?.toString() ??
+                                  'Ledger deduction recorded.',
                             ),
                             backgroundColor: AppTheme.statusGreen,
                           ),
@@ -284,7 +282,10 @@ class _WalletScreenState extends State<WalletScreen> {
                   ? const SizedBox(
                       width: 16,
                       height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
                     )
                   : const Text('Deduct'),
             ),
@@ -304,40 +305,12 @@ class _WalletScreenState extends State<WalletScreen> {
       );
     }
 
-    if (errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Container(
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppTheme.borderColor),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isOffline ? LucideIcons.wifiOff : LucideIcons.alertCircle,
-                  size: 36,
-                  color: AppTheme.statusRed,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 14),
-                ElevatedButton(
-                  onPressed: _fetchWallet,
-                  child: const Text('Retry'),
-                ),
-              ],
-            ),
-          ),
-        ),
+    if (errorResponse != null) {
+      return BpErrorCard(
+        response: errorResponse,
+        fallbackMessage: 'Failed to load wallet ledger.',
+        onRetry: _fetchWallet,
+        onSignOut: widget.onSessionExpired,
       );
     }
 
@@ -352,11 +325,13 @@ class _WalletScreenState extends State<WalletScreen> {
             const Text(
               'Demo / Test Ledger',
               style: TextStyle(
-                fontSize: 22,
+                fontSize: 21,
                 fontWeight: FontWeight.w800,
                 color: AppTheme.textPrimary,
+                letterSpacing: -0.35,
               ),
             ),
+            const SizedBox(height: 3),
             Text(
               'Simulated checkpost balance for ${widget.vehicleNo} (no real funds)',
               style: const TextStyle(
@@ -370,7 +345,7 @@ class _WalletScreenState extends State<WalletScreen> {
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                   color: AppTheme.indigo50,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(10),
                   border: Border.all(color: AppTheme.primary.withOpacity(0.25)),
                 ),
                 child: const Text(
@@ -379,18 +354,19 @@ class _WalletScreenState extends State<WalletScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
-            // Balance Hero Card
+            // Balance Hero Card aligned with BorderPass Primary Dark/Cobalt palette
             Container(
-              padding: const EdgeInsets.all(22),
+              padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
                 gradient: const LinearGradient(
-                  colors: [AppTheme.primary, AppTheme.indigo700],
+                  colors: [AppTheme.primaryDark, AppTheme.darkSurface],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
-                borderRadius: BorderRadius.circular(22),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0x26E5E9F0)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -398,10 +374,10 @@ class _WalletScreenState extends State<WalletScreen> {
                   const Text(
                     'DEMO LEDGER BALANCE (TEST)',
                     style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 11,
+                      color: Color(0xFF94A3B8),
+                      fontSize: 10.5,
                       fontWeight: FontWeight.w700,
-                      letterSpacing: 1.0,
+                      letterSpacing: 0.9,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -410,10 +386,10 @@ class _WalletScreenState extends State<WalletScreen> {
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 32,
-                      fontWeight: FontWeight.w800,
+                      fontWeight: FontWeight.w900,
                     ),
                   ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 16),
                   Row(
                     children: [
                       Expanded(
@@ -421,17 +397,9 @@ class _WalletScreenState extends State<WalletScreen> {
                           onPressed: _showTopupDialog,
                           icon: const Icon(LucideIcons.plusCircle, size: 16),
                           label: const Text('Demo Credit'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            foregroundColor: AppTheme.primary,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            elevation: 0,
-                          ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: _showDeductTollDialog,
@@ -439,10 +407,7 @@ class _WalletScreenState extends State<WalletScreen> {
                           label: const Text('Simulate Toll'),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: Colors.white,
-                            side: const BorderSide(color: Colors.white54),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
+                            side: const BorderSide(color: Colors.white38),
                           ),
                         ),
                       ),
@@ -451,12 +416,12 @@ class _WalletScreenState extends State<WalletScreen> {
                 ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 18),
 
             const Text(
               'Transaction Ledger',
               style: TextStyle(
-                fontSize: 16,
+                fontSize: 15.5,
                 fontWeight: FontWeight.w800,
                 color: AppTheme.textPrimary,
               ),
@@ -464,10 +429,10 @@ class _WalletScreenState extends State<WalletScreen> {
             const SizedBox(height: 10),
             if (transactions.isEmpty)
               Container(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.all(22),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppTheme.borderColor),
                 ),
                 child: const Center(
@@ -481,7 +446,7 @@ class _WalletScreenState extends State<WalletScreen> {
               Container(
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppTheme.borderColor),
                 ),
                 child: ListView.separated(
@@ -500,9 +465,9 @@ class _WalletScreenState extends State<WalletScreen> {
                         padding: const EdgeInsets.all(9),
                         decoration: BoxDecoration(
                           color: isCredit
-                              ? AppTheme.emerald50
-                              : const Color(0xFFFEF2F2),
-                          borderRadius: BorderRadius.circular(12),
+                              ? AppTheme.statusGreenBg
+                              : AppTheme.statusRedBg,
+                          borderRadius: BorderRadius.circular(9),
                         ),
                         child: Icon(
                           isCredit
@@ -511,13 +476,13 @@ class _WalletScreenState extends State<WalletScreen> {
                           color: isCredit
                               ? AppTheme.statusGreen
                               : AppTheme.statusRed,
-                          size: 18,
+                          size: 17,
                         ),
                       ),
                       title: Text(
                         txn['description']?.toString() ?? 'Wallet Entry',
                         style: const TextStyle(
-                          fontSize: 14,
+                          fontSize: 13.5,
                           fontWeight: FontWeight.w700,
                           color: AppTheme.textPrimary,
                         ),

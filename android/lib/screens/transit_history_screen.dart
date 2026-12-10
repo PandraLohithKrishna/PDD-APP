@@ -2,11 +2,19 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
+import '../widgets/bp_ui.dart';
 
 class TransitHistoryScreen extends StatefulWidget {
   final String vehicleNo;
+  final VoidCallback? onNewDispatch;
+  final VoidCallback? onSessionExpired;
 
-  const TransitHistoryScreen({super.key, required this.vehicleNo});
+  const TransitHistoryScreen({
+    super.key,
+    required this.vehicleNo,
+    this.onNewDispatch,
+    this.onSessionExpired,
+  });
 
   @override
   State<TransitHistoryScreen> createState() => _TransitHistoryScreenState();
@@ -14,8 +22,7 @@ class TransitHistoryScreen extends StatefulWidget {
 
 class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
   bool loading = true;
-  bool isOffline = false;
-  String? errorMessage;
+  Map<String, dynamic>? errorResponse;
   List<Map<String, dynamic>> trips = [];
   String searchQuery = '';
   String sortBy = 'date-desc';
@@ -29,8 +36,7 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
   Future<void> _fetchTrips() async {
     setState(() {
       loading = true;
-      errorMessage = null;
-      isOffline = false;
+      errorResponse = null;
     });
 
     final res = await ApiService.getTransitHistory(widget.vehicleNo);
@@ -50,9 +56,7 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
     } else {
       setState(() {
         trips = [];
-        isOffline = res['offline'] == true;
-        errorMessage =
-            res['message']?.toString() ?? 'Failed to load transit history.';
+        errorResponse = res;
         loading = false;
       });
     }
@@ -118,40 +122,12 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
       );
     }
 
-    if (errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Container(
-            padding: const EdgeInsets.all(22),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppTheme.borderColor),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  isOffline ? LucideIcons.wifiOff : LucideIcons.alertTriangle,
-                  size: 36,
-                  color: AppTheme.statusRed,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 14),
-                ElevatedButton(
-                  onPressed: _fetchTrips,
-                  child: const Text('Retry'),
-                ),
-              ],
-            ),
-          ),
-        ),
+    if (errorResponse != null) {
+      return BpErrorCard(
+        response: errorResponse,
+        fallbackMessage: 'Failed to load transit history.',
+        onRetry: _fetchTrips,
+        onSignOut: widget.onSessionExpired,
       );
     }
 
@@ -163,29 +139,49 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'Transit History',
-              style: TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            Text(
-              'Logged interstate trips for ${widget.vehicleNo}',
-              style: const TextStyle(
-                fontSize: 12,
-                color: AppTheme.textSecondary,
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Transit History Ledger',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.textPrimary,
+                          letterSpacing: -0.35,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Audited interstate dispatches for ${widget.vehicleNo}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (widget.onNewDispatch != null)
+                  ElevatedButton.icon(
+                    onPressed: widget.onNewDispatch,
+                    icon: const Icon(LucideIcons.navigation, size: 14),
+                    label: const Text('Dispatch'),
+                  ),
+              ],
             ),
             const SizedBox(height: 16),
 
-            // Summary Row
+            // Metrics Banner matching website TransitHistory.jsx
             Row(
               children: [
                 Expanded(
                   child: _summaryTile(
-                    'Total Trips',
+                    'Total Interstate Trips',
                     '${trips.length}',
                     LucideIcons.navigation,
                     AppTheme.primary,
@@ -194,7 +190,7 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: _summaryTile(
-                    'Total Tax Logged',
+                    'Audited Border Taxes',
                     '₹$totalTaxes',
                     LucideIcons.indianRupee,
                     AppTheme.statusGreen,
@@ -210,22 +206,10 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                 Expanded(
                   child: TextField(
                     onChanged: (v) => setState(() => searchQuery = v),
-                    decoration: InputDecoration(
-                      hintText: 'Search origin, destination...',
-                      prefixIcon: const Icon(LucideIcons.search, size: 17),
-                      filled: true,
-                      fillColor: Colors.white,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide:
-                            const BorderSide(color: AppTheme.borderColor),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide:
-                            const BorderSide(color: AppTheme.borderColor),
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
+                    decoration: const InputDecoration(
+                      hintText: 'Search state or checkpost...',
+                      prefixIcon: Icon(LucideIcons.search, size: 17),
+                      contentPadding: EdgeInsets.symmetric(
                         horizontal: 12,
                         vertical: 10,
                       ),
@@ -237,12 +221,17 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: AppTheme.borderColor),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.borderStrong),
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       value: sortBy,
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textPrimary,
+                      ),
                       items: const [
                         DropdownMenuItem(
                             value: 'date-desc', child: Text('Newest')),
@@ -261,21 +250,21 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
             if (visibleTrips.isEmpty)
               Container(
-                padding: const EdgeInsets.all(28),
+                padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(12),
                   border: Border.all(color: AppTheme.borderColor),
                 ),
                 child: Column(
                   children: [
                     const Icon(
                       LucideIcons.navigation,
-                      size: 32,
+                      size: 30,
                       color: AppTheme.textSecondary,
                     ),
                     const SizedBox(height: 10),
@@ -301,11 +290,11 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                 final createdAt = trip['created_at']?.toString() ?? '';
 
                 return Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  padding: const EdgeInsets.all(16),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(18),
+                    borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: AppTheme.borderColor),
                   ),
                   child: Column(
@@ -353,29 +342,12 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                               '$checkpoint • $createdAt',
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 11,
+                                fontSize: 11.5,
                                 color: AppTheme.textSecondary,
                               ),
                             ),
                           ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppTheme.emerald50,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              status,
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.emerald600,
-                              ),
-                            ),
-                          ),
+                          BpStatusBadge.valid(status),
                         ],
                       ),
                     ],
@@ -398,7 +370,7 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.borderColor),
       ),
       child: Row(
@@ -407,9 +379,9 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
               color: color.withOpacity(0.1),
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(8),
             ),
-            child: Icon(icon, size: 18, color: color),
+            child: Icon(icon, size: 17, color: color),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -418,17 +390,20 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
               children: [
                 Text(
                   label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 11,
+                    fontSize: 10.5,
                     color: AppTheme.textSecondary,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
                 Text(
                   value,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
                     color: AppTheme.textPrimary,
                   ),
                 ),
