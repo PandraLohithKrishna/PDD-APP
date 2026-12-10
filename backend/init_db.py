@@ -1,34 +1,42 @@
+import os
 import mysql.connector
 from mysql.connector import Error
 
+
 def init_db():
+    host = os.environ.get('DB_HOST', 'localhost')
+    port = int(os.environ.get('DB_PORT', '3306'))
+    user = os.environ.get('DB_USER', 'root')
+    password = os.environ.get('DB_PASSWORD', '')
+    db_name = os.environ.get('DB_NAME', 'borderpass_db')
+
+    connection = None
+    cursor = None
     try:
-        # Connect to MySQL server without database to create the DB first
         connection = mysql.connector.connect(
-            host='localhost',
-            user='root',
-            password='' # XAMPP default is an empty password
+            host=host,
+            port=port,
+            user=user,
+            password=password,
         )
-        
+
         if connection.is_connected():
             cursor = connection.cursor()
-            
-            # Create Database
-            cursor.execute("CREATE DATABASE IF NOT EXISTS borderpass_db")
-            cursor.execute("USE borderpass_db")
-            
-            # Create Users Table
+
+            cursor.execute(f"CREATE DATABASE IF NOT EXISTS `{db_name}`")
+            cursor.execute(f"USE `{db_name}`")
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS users (
                     id INT AUTO_INCREMENT PRIMARY KEY,
                     name VARCHAR(255) NOT NULL,
                     phone VARCHAR(20) NOT NULL,
+                    password_hash VARCHAR(255) DEFAULT NULL,
                     identity_status ENUM('verified', 'pending', 'unverified') DEFAULT 'verified',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """)
-            
-            # Create Tax Rates Table
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS tax_rates (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -38,8 +46,7 @@ def init_db():
                     UNIQUE KEY unique_rate (state_name, vehicle_type)
                 )
             """)
-            
-            # Create Vehicles Table
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS vehicles (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -47,23 +54,27 @@ def init_db():
                     vehicle_no VARCHAR(20) UNIQUE NOT NULL,
                     type VARCHAR(50),
                     wallet_balance DECIMAL(10,2) DEFAULT 0.00,
+                    approval_status VARCHAR(20) DEFAULT 'approved',
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             """)
-            
-            # Create Documents Table
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS documents (
                     id INT AUTO_INCREMENT PRIMARY KEY,
                     vehicle_id INT,
                     doc_type VARCHAR(50) NOT NULL,
-                    status ENUM('valid', 'expiring', 'invalid') DEFAULT 'valid',
+                    from_date VARCHAR(50),
+                    status ENUM('valid', 'expiring', 'expired', 'invalid') DEFAULT 'valid',
                     expiry_date VARCHAR(50),
+                    file_path VARCHAR(255),
+                    admin_status VARCHAR(20) DEFAULT 'approved',
+                    rejection_reason VARCHAR(255),
+                    document_number VARCHAR(100),
                     FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
                 )
             """)
-            
-            # Create Transactions Table
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS transactions (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -71,13 +82,26 @@ def init_db():
                     amount DECIMAL(10,2) NOT NULL,
                     type ENUM('credit', 'debit') NOT NULL,
                     description VARCHAR(255),
+                    idempotency_key VARCHAR(128) DEFAULT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE KEY uniq_txn_idempotency (vehicle_id, idempotency_key),
+                    FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+                )
+            """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS payment_orders (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    order_id VARCHAR(64) UNIQUE NOT NULL,
+                    vehicle_id INT NOT NULL,
+                    amount DECIMAL(10,2) NOT NULL,
+                    status ENUM('created', 'paid', 'failed') DEFAULT 'created',
+                    payment_id VARCHAR(128) DEFAULT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
                 )
             """)
 
-            
-            # Create Trips Table
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS trips (
                     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -89,27 +113,40 @@ def init_db():
                     FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
                 )
             """)
-            
-            # Clear existing data for a fresh seed
-            cursor.execute("SET FOREIGN_KEY_CHECKS = 0;")
-            cursor.execute("TRUNCATE TABLE transactions;")
-            cursor.execute("TRUNCATE TABLE sos_alerts;")
-            cursor.execute("TRUNCATE TABLE trips;")
-            cursor.execute("TRUNCATE TABLE documents;")
-            cursor.execute("TRUNCATE TABLE vehicles;")
-            cursor.execute("TRUNCATE TABLE users;")
-            cursor.execute("SET FOREIGN_KEY_CHECKS = 1;")
-            
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS revoked_tokens (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    jti VARCHAR(64) UNIQUE NOT NULL,
+                    expires_at BIGINT NOT NULL,
+                    revoked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS qr_passes (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    jti VARCHAR(64) UNIQUE NOT NULL,
+                    vehicle_no VARCHAR(32) NOT NULL,
+                    expires_at BIGINT NOT NULL,
+                    used_at TIMESTAMP NULL DEFAULT NULL,
+                    verified_by VARCHAR(100) DEFAULT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+
             connection.commit()
-            print("Database 'borderpass_db' created and initialized successfully!")
-            
+            print(f"Database '{db_name}' schema initialized safely (non-destructive).")
+
     except Error as e:
-        print(f"Error while connecting to MySQL: {e}")
-        print("Please ensure your MySQL server is running and the password in init_db.py is correct.")
+        print(f"Error while initializing MySQL database '{db_name}': {e}")
+        raise
     finally:
-        if 'connection' in locals() and connection.is_connected():
+        if cursor is not None:
             cursor.close()
+        if connection is not None and connection.is_connected():
             connection.close()
+
 
 if __name__ == '__main__':
     init_db()

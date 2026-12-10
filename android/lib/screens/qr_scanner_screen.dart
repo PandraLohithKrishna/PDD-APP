@@ -7,9 +7,9 @@ import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 
 class QRScannerScreen extends StatefulWidget {
-  final String activeVehicle;
+  final String vehicleNo;
 
-  const QRScannerScreen({Key? key, required this.activeVehicle}) : super(key: key);
+  const QRScannerScreen({super.key, required this.vehicleNo});
 
   @override
   State<QRScannerScreen> createState() => _QRScannerScreenState();
@@ -20,6 +20,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   Map<String, dynamic>? myCompliance;
   List<dynamic> myDocs = [];
   bool isLoadingMyData = true;
+  String? myError;
 
   // Inspector States
   String? inspectedVehicle;
@@ -29,8 +30,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   bool isCleared = false;
   List<dynamic> availableVehicles = [];
 
-  // Face Verification States
-  String selectedDriverPerson = 'akash';
+  // Driver Association Check States (simulated against DB driver record)
+  String selectedDriverPerson = '';
   bool isVerifyingFace = false;
   Map<String, dynamic>? faceVerificationResult;
 
@@ -42,15 +43,49 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   }
 
   Future<void> _fetchMyData() async {
-    setState(() => isLoadingMyData = true);
-    final compRes = await ApiService.getCompliance(widget.activeVehicle);
-    final docRes = await ApiService.getDocuments(widget.activeVehicle);
+    setState(() {
+      isLoadingMyData = true;
+      myError = null;
+    });
+    final compRes = await ApiService.getCompliance(widget.vehicleNo);
+    final docRes = await ApiService.getDocuments(widget.vehicleNo);
     if (mounted) {
       setState(() {
-        myCompliance = compRes;
-        myDocs = docRes['documents'] ?? [];
+        if (compRes['status'] == 'success') {
+          myCompliance = compRes;
+          myDocs = docRes['documents'] ?? [];
+        } else {
+          myCompliance = null;
+          myError = compRes['message']?.toString() ?? 'Failed to load clearance pass.';
+        }
         isLoadingMyData = false;
       });
+    }
+  }
+
+  Future<void> _issueFreshQrPass() async {
+    final res = await ApiService.issueQrPass(widget.vehicleNo);
+    if (!mounted) return;
+    if (res['status'] == 'success' && res['pass_token'] != null) {
+      setState(() {
+        myCompliance = {
+          ...?myCompliance,
+          'pass_token': res['pass_token'],
+        };
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Issued fresh single-use QR pass (5-min expiry).'),
+          backgroundColor: AppTheme.statusGreen,
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res['message']?.toString() ?? 'Could not issue QR pass.'),
+          backgroundColor: AppTheme.statusRed,
+        ),
+      );
     }
   }
 
@@ -60,13 +95,13 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       setState(() {
         availableVehicles = res['vehicles'] ?? [];
         if (availableVehicles.isNotEmpty) {
-          selectedDriverPerson = availableVehicles.first['driver_name'] ?? 'akash';
+          selectedDriverPerson = availableVehicles.first['driver_name']?.toString() ?? '';
         }
       });
     }
   }
 
-  Future<void> _inspectVehicle(String vehicleNo) async {
+  Future<void> _inspectVehicle(String vehicleNo, {String? passToken}) async {
     setState(() {
       inspectedVehicle = vehicleNo.trim().toUpperCase();
       isInspecting = true;
@@ -74,23 +109,38 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       faceVerificationResult = null;
     });
 
-    final compRes = await ApiService.getCompliance(inspectedVehicle!);
-    final docRes = await ApiService.getDocuments(inspectedVehicle!);
+    Map<String, dynamic> compRes;
+    List<dynamic> docsList = const [];
+    if (passToken != null && passToken.isNotEmpty) {
+      compRes = await ApiService.verifyCheckpostPass(
+        vehicleNo: inspectedVehicle!,
+        passToken: passToken,
+      );
+      if (compRes['documents'] is List) {
+        docsList = compRes['documents'] as List;
+      }
+    } else {
+      compRes = await ApiService.getCompliance(inspectedVehicle!);
+      final docRes = await ApiService.getDocuments(inspectedVehicle!);
+      docsList = docRes['documents'] ?? [];
+    }
 
     if (mounted) {
       setState(() {
         inspectionData = compRes;
-        inspectionDocs = docRes['documents'] ?? [];
+        inspectionDocs = docsList;
         isInspecting = false;
       });
     }
   }
 
   Future<void> _performFaceVerification() async {
-    if (inspectedVehicle == null) return;
+    if (inspectedVehicle == null || selectedDriverPerson.trim().isEmpty) return;
     setState(() => isVerifyingFace = true);
-    await Future.delayed(const Duration(milliseconds: 900));
-    final res = await ApiService.verifyDriverFace(inspectedVehicle!, selectedDriverPerson);
+    final res = await ApiService.verifyDriverFace(
+      scannedVehicle: inspectedVehicle!,
+      scannedPerson: selectedDriverPerson,
+    );
     if (mounted) {
       setState(() {
         faceVerificationResult = res;
@@ -102,7 +152,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.bgColor,
+      backgroundColor: AppTheme.background,
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16.0),
         child: Column(
@@ -115,8 +165,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 const Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('B-Pass Clearance', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w900, color: AppTheme.primaryDark)),
-                    Text('Automated Checkpost Verification', style: TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w600)),
+                    Text('BorderPass Clearance', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: AppTheme.textPrimary)),
+                    Text('Checkpost Pass & Officer Terminal', style: TextStyle(color: AppTheme.textSecondary, fontWeight: FontWeight.w500, fontSize: 12)),
                   ],
                 ),
                 Container(
@@ -130,7 +180,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     children: [
                       Icon(LucideIcons.qrCode, size: 14, color: AppTheme.primary),
                       SizedBox(width: 4),
-                      Text('FASTag 2.0', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary)),
+                      Text('Transit QR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AppTheme.primary)),
                     ],
                   ),
                 ),
@@ -177,7 +227,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 10),
                         decoration: BoxDecoration(
-                          color: isInspectorMode ? AppTheme.primaryDark : Colors.transparent,
+                          color: isInspectorMode ? AppTheme.slate800 : Colors.transparent,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Row(
@@ -215,11 +265,33 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
+    if (myError != null) {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: AppTheme.borderColor),
+        ),
+        child: Column(
+          children: [
+            const Icon(LucideIcons.alertCircle, color: AppTheme.statusRed, size: 32),
+            const SizedBox(height: 8),
+            Text(myError!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.textSecondary)),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: _fetchMyData, child: const Text('Retry')),
+          ],
+        ),
+      );
+    }
+
     final isClear = myCompliance?['compliance_status'] == 'valid';
     final qrPayload = json.encode({
-      "vehicleNo": widget.activeVehicle,
+      "vehicleNo": widget.vehicleNo,
       "status": isClear ? "valid" : "action_needed",
       "driver": myCompliance?['driver_name'] ?? 'Driver',
+      if (myCompliance?['pass_token'] != null)
+        "passToken": myCompliance!['pass_token'],
       "issuedAt": DateTime.now().toIso8601String()
     });
 
@@ -236,7 +308,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
           Container(
             padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 20),
             decoration: const BoxDecoration(
-              gradient: LinearGradient(colors: [AppTheme.primaryDark, Color(0xFF1E293B)]),
+              gradient: LinearGradient(colors: [AppTheme.slate800, Color(0xFF1E293B)]),
               borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
             ),
             child: const Row(
@@ -270,7 +342,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     border: Border.all(color: const Color(0xFFCA8A04), width: 1.5),
                   ),
                   child: Text(
-                    widget.activeVehicle,
+                    widget.vehicleNo,
                     style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 20, letterSpacing: 2, color: Colors.black),
                   ),
                 ),
@@ -294,8 +366,15 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'Present for Automated Checkpoint Scanner',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
+                  'Single-use online pass (5-min expiry). Offline verification cannot prevent replay without server sync.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _issueFreshQrPass,
+                  icon: const Icon(LucideIcons.refreshCw, size: 14),
+                  label: const Text('Issue Fresh Single-Use QR', style: TextStyle(fontSize: 12)),
                 ),
                 const SizedBox(height: 20),
 
@@ -303,7 +382,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: AppTheme.bgColor,
+                    color: AppTheme.background,
                     borderRadius: BorderRadius.circular(16),
                     border: Border.all(color: AppTheme.borderColor),
                   ),
@@ -312,43 +391,46 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     children: [
                       const Text('COMPLIANCE CHECKLIST', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppTheme.textSecondary)),
                       const SizedBox(height: 12),
-                      ...(myDocs.isNotEmpty ? myDocs : [
-                        {'name': 'Vehicle Registration (RC)', 'status': 'valid'},
-                        {'name': 'National Goods Permit', 'status': 'valid'},
-                        {'name': 'Vehicle Insurance', 'status': 'valid'},
-                      ]).map((d) {
-                        final bool valid = d['status'] == 'valid';
-                        return Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Row(
-                                children: [
-                                  Icon(
-                                    valid ? LucideIcons.checkCircle2 : LucideIcons.alertTriangle,
-                                    size: 14,
+                      if (myDocs.isEmpty)
+                        const Text(
+                          'No compliance certificates returned from server yet.',
+                          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                        )
+                      else
+                        ...myDocs.map((d) {
+                          final bool valid = d['status'] == 'valid';
+                          final docLabel = (d['status'] ?? 'invalid').toString().toUpperCase();
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(
+                                      valid ? LucideIcons.checkCircle2 : LucideIcons.alertTriangle,
+                                      size: 14,
+                                      color: valid ? AppTheme.statusGreen : const Color(0xFFD97706),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      (d['name'] ?? d['type'] ?? 'Document').toString().replaceAll('_', ' '),
+                                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  docLabel,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 11,
                                     color: valid ? AppTheme.statusGreen : const Color(0xFFD97706),
                                   ),
-                                  const SizedBox(width: 8),
-                                  Text(
-                                    (d['name'] ?? d['type'] ?? 'Document').toString().replaceAll('_', ' '),
-                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
-                                  ),
-                                ],
-                              ),
-                              Text(
-                                valid ? 'Verified' : 'Expiring',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 11,
-                                  color: valid ? AppTheme.statusGreen : const Color(0xFFD97706),
                                 ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
+                              ],
+                            ),
+                          );
+                        }),
                     ],
                   ),
                 ),
@@ -383,13 +465,21 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                       final raw = barcodes.first.rawValue ?? '';
                       final verifyMatch = RegExp(r'/verify/([^/?#]+)', caseSensitive: false).firstMatch(raw);
                       if (verifyMatch != null && verifyMatch.group(1) != null) {
-                        _inspectVehicle(Uri.decodeComponent(verifyMatch.group(1)!));
+                        final uri = Uri.tryParse(raw);
+                        final tokenParam = uri?.queryParameters['token'];
+                        _inspectVehicle(
+                          Uri.decodeComponent(verifyMatch.group(1)!),
+                          passToken: tokenParam,
+                        );
                         return;
                       }
                       try {
                         final parsed = json.decode(raw);
-                        if (parsed['vehicleNo'] != null) {
-                          _inspectVehicle(parsed['vehicleNo']);
+                        if (parsed is Map && parsed['vehicleNo'] != null) {
+                          _inspectVehicle(
+                            parsed['vehicleNo'].toString(),
+                            passToken: parsed['passToken']?.toString(),
+                          );
                           return;
                         }
                       } catch (_) {}
@@ -445,10 +535,10 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                   final String no = v['vehicle_no'] ?? '';
                   final bool isSelected = inspectedVehicle == no;
                   return ChoiceChip(
-                    label: Text(no, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: isSelected ? Colors.white : AppTheme.primaryDark)),
+                    label: Text(no, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: isSelected ? Colors.white : AppTheme.slate800)),
                     selected: isSelected,
                     selectedColor: AppTheme.primary,
-                    backgroundColor: AppTheme.bgColor,
+                    backgroundColor: AppTheme.background,
                     onSelected: (_) => _inspectVehicle(no),
                   );
                 }).toList(),
@@ -468,6 +558,29 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   }
 
   Widget _buildInspectionDossier() {
+    if (inspectionData?['status'] == 'error') {
+      return Container(
+        padding: const EdgeInsets.all(20),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEE2E2),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: const Color(0xFFDC2626), width: 1.5),
+        ),
+        child: Row(
+          children: [
+            const Icon(LucideIcons.shieldAlert, color: AppTheme.statusRed, size: 28),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                inspectionData?['message']?.toString() ?? 'Verification denied.',
+                style: const TextStyle(color: AppTheme.statusRed, fontWeight: FontWeight.w800, fontSize: 13),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     final String rawStatus = (inspectionData?['compliance_status'] ?? 'invalid').toString();
     final bool faceError = faceVerificationResult?['status'] == 'error';
     final bool faceSuccess = faceVerificationResult?['status'] == 'success';
@@ -558,7 +671,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
             children: [
               Text(
                 inspectedVehicle ?? '',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.primaryDark),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: AppTheme.slate800),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -605,7 +718,13 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                       children: [
                         Icon(LucideIcons.userCheck, size: 16, color: faceError ? AppTheme.statusRed : (faceSuccess ? AppTheme.statusGreen : AppTheme.primary)),
                         const SizedBox(width: 6),
-                        const Text('Biometric Driver Face Cross-Check', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12)),
+                        const Expanded(
+                          child: Text(
+                            'Driver Association Check (Simulated)',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12),
+                          ),
+                        ),
                       ],
                     ),
                     Container(
@@ -615,7 +734,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        faceError ? 'MISMATCH - DENIED' : (faceSuccess ? 'VERIFIED' : 'SCAN REQUIRED'),
+                        faceError ? 'MISMATCH' : (faceSuccess ? 'MATCHED' : 'DEMO CHECK'),
                         style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w900,
@@ -625,8 +744,13 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                const Text("PERSON IN DRIVER'S SEAT (FACE TO SCAN):", style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
+                const SizedBox(height: 6),
+                const Text(
+                  'Checks driver-to-vehicle database assignment only (no biometric camera verification).',
+                  style: TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                ),
+                const SizedBox(height: 8),
+                const Text('SELECT DRIVER RECORD (DEMO CHECK):', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.textSecondary)),
                 const SizedBox(height: 4),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -666,13 +790,13 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 else if (faceVerificationResult == null)
                   ElevatedButton.icon(
                     onPressed: _performFaceVerification,
-                    icon: const Icon(LucideIcons.camera, size: 16),
-                    label: const Text('Scan & Verify Driver Face', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    icon: const Icon(LucideIcons.userCheck, size: 16),
+                    label: const Text('Check Driver-Vehicle Record (Demo)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppTheme.primary,
                       foregroundColor: Colors.white,
                       minimumSize: const Size(double.infinity, 38),
-                      shape: RoundedRectangle.circular(8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
                   ),
                 if (faceError) ...[
@@ -693,7 +817,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Error: Face Already Registered', style: TextStyle(fontWeight: FontWeight.w900, color: AppTheme.statusRed, fontSize: 12)),
+                              const Text('Driver-Vehicle Mismatch', style: TextStyle(fontWeight: FontWeight.w900, color: AppTheme.statusRed, fontSize: 12)),
                               const SizedBox(height: 2),
                               Text(faceVerificationResult?['message'] ?? '', style: const TextStyle(fontSize: 11, color: Color(0xFF991B1B), fontWeight: FontWeight.w600)),
                             ],
@@ -706,7 +830,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                   OutlinedButton.icon(
                     onPressed: _performFaceVerification,
                     icon: const Icon(LucideIcons.refreshCw, size: 14),
-                    label: const Text('Re-Scan Face', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    label: const Text('Re-Check Driver Record', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                     style: OutlinedButton.styleFrom(
                       minimumSize: const Size(double.infinity, 32),
                       foregroundColor: AppTheme.statusRed,
@@ -732,7 +856,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('Identity Verified', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF065F46), fontSize: 12)),
+                              const Text('Driver Assignment Matched', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF065F46), fontSize: 12)),
                               const SizedBox(height: 2),
                               Text(faceVerificationResult?['message'] ?? '', style: const TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.w600)),
                             ],
@@ -760,14 +884,14 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 ],
               ),
             );
-          }).toList(),
+          }),
           const SizedBox(height: 20),
           ElevatedButton.icon(
             onPressed: (isCleared || faceError) ? null : () => setState(() => isCleared = true),
             icon: Icon(faceError ? LucideIcons.shieldAlert : LucideIcons.check, size: 18),
             label: Text(
               faceError
-                  ? 'Transit Blocked - Driver Biometric Mismatch'
+                  ? 'Transit Blocked - Driver Assignment Mismatch'
                   : (isCleared ? 'Transit Cleared & Authorized' : 'Approve & Clear Checkpoint Entry'),
               style: const TextStyle(fontWeight: FontWeight.w900),
             ),
@@ -775,7 +899,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
               backgroundColor: faceError ? AppTheme.statusRed : (isCleared ? AppTheme.statusGreen : AppTheme.primary),
               foregroundColor: Colors.white,
               minimumSize: const Size(double.infinity, 48),
-              shape: RoundedRectangle.circular(12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
             ),
           ),
         ],

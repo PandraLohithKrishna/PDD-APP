@@ -10,7 +10,14 @@ class AppTheme {
   static const Color secondaryLight = Color(0xFF34D399);
   
   static const Color bgColor = Color(0xFFF8FAFC); // Very light slate for premium feel
+  static const Color background = bgColor;
   static const Color surfaceColor = Color(0xFFFFFFFF);
+  static const Color slate100 = Color(0xFFF1F5F9);
+  static const Color slate800 = Color(0xFF1E293B);
+  static const Color indigo50 = Color(0xFFEEF2FF);
+  static const Color indigo700 = Color(0xFF4338CA);
+  static const Color emerald50 = Color(0xFFECFDF5);
+  static const Color emerald600 = Color(0xFF059669);
   
   static const Color textPrimary = Color(0xFF0F172A);
   static const Color textSecondary = Color(0xFF475569);

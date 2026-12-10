@@ -1,22 +1,28 @@
-import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  Shield, Building2, Truck, Users, FileCheck, AlertTriangle, CheckCircle2,
-  XCircle, Clock, Search, Filter, RefreshCw, Eye, Edit3, ArrowUpRight,
-  TrendingUp, BarChart2, Check, X, ShieldAlert, KeyRound, Download,
-  ExternalLink, ChevronRight, LogOut, FileText, Navigation, Award, Plus
+  Shield, Building2, Truck, FileCheck, AlertTriangle, CheckCircle2,
+  Search, RefreshCw, Edit3, BarChart2, Check, X
 } from 'lucide-react';
-import Logo from '../components/Logo';
+import {
+  getAdminDashboardStats,
+  getAdminVehicles,
+  getAdminDocuments,
+  getAdminTaxRates,
+  getAdminAuditLogs,
+  reviewAdminDocument,
+  adminVehicleAction,
+  updateAdminTaxRate
+} from '../services/api';
 
 const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded = false }) => {
-  const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState(initialTab || 'overview'); // 'overview' | 'vehicles' | 'documents' | 'drivers' | 'taxes' | 'audit'
-  
-  useEffect(() => {
-    if (initialTab) {
-      setActiveTab(initialTab);
-    }
-  }, [initialTab]);
+  const [tabOverride, setTabOverride] = useState(null);
+  const [prevInitialTab, setPrevInitialTab] = useState(initialTab);
+  if (initialTab !== prevInitialTab) {
+    setPrevInitialTab(initialTab);
+    setTabOverride(null);
+  }
+  const activeTab = tabOverride || initialTab || 'overview';
+  const setActiveTab = setTabOverride;
   
   // Data States
   const [stats, setStats] = useState({
@@ -49,16 +55,21 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
   const [newTaxAmount, setNewTaxAmount] = useState('');
 
   // 1. Fetch Admin Data
-  const loadAdminData = async () => {
+  const loadAdminData = useCallback(async () => {
     setLoading(true);
     try {
       const [statsRes, vehRes, docsRes, taxRes, auditRes] = await Promise.all([
-        fetch('http://localhost:5000/api/admin/dashboard/stats').then(r => r.json()).catch(() => null),
-        fetch('http://localhost:5000/api/admin/vehicles/all').then(r => r.json()).catch(() => null),
-        fetch('http://localhost:5000/api/admin/documents').then(r => r.json()).catch(() => null),
-        fetch('http://localhost:5000/api/admin/tax-rates').then(r => r.json()).catch(() => null),
-        fetch('http://localhost:5000/api/admin/audit-logs').then(r => r.json()).catch(() => null)
+        getAdminDashboardStats(),
+        getAdminVehicles(),
+        getAdminDocuments(),
+        getAdminTaxRates(),
+        getAdminAuditLogs()
       ]);
+
+      if (statsRes?.statusCode === 401 || vehRes?.statusCode === 401) {
+        if (onLogout) onLogout();
+        return;
+      }
 
       if (statsRes && statsRes.status === 'success' && statsRes.stats) {
         setStats(statsRes.stats);
@@ -80,23 +91,30 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
     } finally {
       setLoading(false);
     }
-  };
+  }, [onLogout]);
 
   useEffect(() => {
-    loadAdminData();
-  }, []);
+    let active = true;
+    const init = async () => {
+      if (active) await loadAdminData();
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, [loadAdminData]);
 
   // 2. Handle Document Review (Approve / Reject)
   const handleReviewDocument = async (docId, action, reason = '') => {
     setActionLoading(true);
     try {
-      const res = await fetch(`http://localhost:5000/api/admin/documents/${docId}/action`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, rejectionReason: reason, adminName: adminUser?.name || 'Central RTO Director' })
-      });
-      const data = await res.json();
-      if (res.ok && data.status === 'success') {
+      const data = await reviewAdminDocument(
+        docId,
+        action,
+        reason,
+        adminUser?.name || 'Central RTO Director'
+      );
+      if (data.ok && data.status === 'success') {
         setFeedbackNotice({ type: 'success', message: `Document successfully ${action}d.` });
         setSelectedDoc(null);
         setRejectReason('');
@@ -116,13 +134,12 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
   const handleVehicleAction = async (vehicleNo, action) => {
     setActionLoading(true);
     try {
-      const res = await fetch(`http://localhost:5000/api/admin/vehicles/${encodeURIComponent(vehicleNo)}/action`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, adminName: adminUser?.name || 'Central RTO Director' })
-      });
-      const data = await res.json();
-      if (res.ok && data.status === 'success') {
+      const data = await adminVehicleAction(
+        vehicleNo,
+        action,
+        adminUser?.name || 'Central RTO Director'
+      );
+      if (data.ok && data.status === 'success') {
         setFeedbackNotice({ type: 'success', message: `Vehicle ${vehicleNo} marked as ${action}d.` });
         loadAdminData();
       } else {
@@ -141,21 +158,19 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
     e.preventDefault();
     if (!editingTax || !newTaxAmount) return;
     try {
-      const res = await fetch('http://localhost:5000/api/admin/tax-rates', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          state_name: editingTax.state_name,
-          vehicle_type: editingTax.vehicle_type,
-          tax_amount: parseFloat(newTaxAmount),
-          adminName: adminUser?.name || 'Central RTO Director'
-        })
+      const data = await updateAdminTaxRate({
+        state_name: editingTax.state_name,
+        vehicle_type: editingTax.vehicle_type,
+        tax_amount: parseFloat(newTaxAmount),
+        adminName: adminUser?.name || 'Central RTO Director'
       });
-      if (res.ok) {
+      if (data.ok && data.status === 'success') {
         setFeedbackNotice({ type: 'success', message: `Statutory tax for ${editingTax.state_name} updated.` });
         setEditingTax(null);
         setNewTaxAmount('');
         loadAdminData();
+      } else {
+        setFeedbackNotice({ type: 'error', message: data.error || 'Failed to update tax tariff.' });
       }
     } catch {
       setFeedbackNotice({ type: 'error', message: 'Failed to update tax tariff.' });

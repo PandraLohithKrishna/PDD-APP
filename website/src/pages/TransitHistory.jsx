@@ -1,90 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import {
-  History, MapPin, Search, Filter, ArrowUpDown, ChevronRight,
-  Navigation, Calendar, Truck, CheckCircle2, ShieldCheck, Download,
-  ArrowRight, IndianRupee, Layers
-} from 'lucide-react';
+import { Search, Navigation } from 'lucide-react';
 import { getTransitHistory } from '../services/api';
 
 const TransitHistory = ({ activeVehicle }) => {
   const [trips, setTrips] = useState([]);
-  const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
   const [sortBy, setSortBy] = useState('date-desc');
 
-  const defaultTrips = [
-    {
-      id: 1,
-      start_location: 'Gujarat (Surat)',
-      end_location: 'Maharashtra (Bhiwandi)',
-      intermediate: 'Direct Border via NH-48',
-      total_tax: 2800,
-      created_at: '2026-11-02T19:40:00Z',
-      status: 'Completed',
-      checkpoint: 'Talasari RTO Checkpost'
-    },
-    {
-      id: 2,
-      start_location: 'Maharashtra (Pune)',
-      end_location: 'Karnataka (Hubli)',
-      intermediate: 'Goa (NH-48 Transit)',
-      total_tax: 3200,
-      created_at: '2026-10-28T14:15:00Z',
-      status: 'Completed',
-      checkpoint: 'Kognoli Border Plaza'
-    },
-    {
-      id: 3,
-      start_location: 'Haryana (Gurugram)',
-      end_location: 'Rajasthan (Jaipur)',
-      intermediate: 'Direct Corridor via NH-48',
-      total_tax: 2100,
-      created_at: '2026-10-21T09:20:00Z',
-      status: 'Completed',
-      checkpoint: 'Shahjahanpur Border'
-    },
-    {
-      id: 4,
-      start_location: 'Tamil Nadu (Chennai)',
-      end_location: 'Andhra Pradesh (Nellore)',
-      intermediate: 'Direct Corridor via NH-16',
-      total_tax: 1800,
-      created_at: '2026-10-15T11:45:00Z',
-      status: 'Completed',
-      checkpoint: 'Tada Checkpost'
-    }
-  ];
-
   useEffect(() => {
+    let active = true;
     const fetchTrips = async () => {
-      setLoading(true);
       try {
         const res = await getTransitHistory(activeVehicle);
-        if (res && res.trips && res.trips.length > 0) {
+        if (active && res && Array.isArray(res.trips)) {
           setTrips(res.trips);
-        } else {
-          setTrips(defaultTrips);
         }
       } catch {
-        setTrips(defaultTrips);
-      } finally {
-        setLoading(false);
+        if (active) setTrips([]);
       }
     };
     fetchTrips();
+    return () => {
+      active = false;
+    };
   }, [activeVehicle]);
 
   const filteredTrips = trips
     .filter((trip) => {
       const q = searchQuery.toLowerCase();
-      const matchSearch =
+      return (
         (trip.start_location || '').toLowerCase().includes(q) ||
         (trip.end_location || '').toLowerCase().includes(q) ||
-        (trip.checkpoint || '').toLowerCase().includes(q);
-      const matchStatus = statusFilter === 'all' || (trip.status || 'Completed').toLowerCase() === statusFilter.toLowerCase();
-      return matchSearch && matchStatus;
+        (trip.checkpoint || '').toLowerCase().includes(q)
+      );
     })
     .sort((a, b) => {
       if (sortBy === 'date-desc') return new Date(b.created_at) - new Date(a.created_at);

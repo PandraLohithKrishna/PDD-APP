@@ -1,14 +1,36 @@
+import os
 import mysql.connector
+from werkzeug.security import generate_password_hash
+
+
+def _column_exists(cursor, table_name, col_name):
+    cursor.execute(f"SHOW COLUMNS FROM `{table_name}` LIKE %s", (col_name,))
+    return len(cursor.fetchall()) > 0
+
+
+def _index_exists(cursor, table_name, index_name):
+    cursor.execute(f"SHOW INDEX FROM `{table_name}` WHERE Key_name = %s", (index_name,))
+    return len(cursor.fetchall()) > 0
+
 
 def run_migrations():
+    host = os.environ.get('DB_HOST', 'localhost')
+    port = int(os.environ.get('DB_PORT', '3306'))
+    user = os.environ.get('DB_USER', 'root')
+    password = os.environ.get('DB_PASSWORD', '')
+    db_name = os.environ.get('DB_NAME', 'borderpass_db')
+
+    conn = None
+    cursor = None
     try:
         conn = mysql.connector.connect(
-            host='localhost',
-            user='root',
-            password='',
-            database='borderpass_db'
+            host=host,
+            port=port,
+            user=user,
+            password=password,
+            database=db_name,
         )
-        cursor = conn.cursor()
+        cursor = conn.cursor(buffered=True)
 
         # 1. Admins Table
         cursor.execute('''
@@ -24,13 +46,18 @@ def run_migrations():
             )
         ''')
 
+        initial_admin_pw = os.environ.get('ADMIN_INITIAL_PASSWORD', '').strip()
         cursor.execute("SELECT id FROM admins WHERE username = 'admin'")
         if not cursor.fetchone():
-            cursor.execute('''
-                INSERT INTO admins (username, email, password, role, name, department)
-                VALUES ('admin', 'admin@borderpass.gov.in', 'Admin@BorderPass2026', 'SUPER_ADMIN', 'Central RTO Director', 'MoRTH Interstate Enforcement')
-            ''')
-            print("Seeded default Super Admin account (admin / Admin@BorderPass2026)")
+            if initial_admin_pw:
+                pw_hash = generate_password_hash(initial_admin_pw, method='pbkdf2:sha256:600000')
+                cursor.execute('''
+                    INSERT INTO admins (username, email, password, role, name, department)
+                    VALUES ('admin', 'admin@borderpass.gov.in', %s, 'SUPER_ADMIN', 'Central RTO Director', 'MoRTH Interstate Enforcement')
+                ''', (pw_hash,))
+                print("Seeded admin account from ADMIN_INITIAL_PASSWORD.")
+            else:
+                print("Skipping admin seed: set ADMIN_INITIAL_PASSWORD env var to create initial admin.")
         else:
             print("Admin account already present.")
 
@@ -62,18 +89,90 @@ def run_migrations():
             )
         ''')
 
-        # 4. Vehicles approval_status column
-        cursor.execute("SHOW COLUMNS FROM vehicles LIKE 'approval_status'")
-        if not cursor.fetchone():
+        # 4. Security & Ledger Tables (Token Revocation, Single-Use QR Passes, Payment Orders)
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS revoked_tokens (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                jti VARCHAR(64) UNIQUE NOT NULL,
+                expires_at BIGINT NOT NULL,
+                revoked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS qr_passes (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                jti VARCHAR(64) UNIQUE NOT NULL,
+                vehicle_no VARCHAR(32) NOT NULL,
+                expires_at BIGINT NOT NULL,
+                used_at TIMESTAMP NULL DEFAULT NULL,
+                verified_by VARCHAR(100) DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        ''')
+
+        cursor.execute('''
+            CREATE TABLE IF NOT EXISTS payment_orders (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                order_id VARCHAR(64) UNIQUE NOT NULL,
+                vehicle_id INT NOT NULL,
+                amount DECIMAL(10,2) NOT NULL,
+                status ENUM('created', 'paid', 'failed') DEFAULT 'created',
+                payment_id VARCHAR(128) DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (vehicle_id) REFERENCES vehicles(id) ON DELETE CASCADE
+            )
+        ''')
+
+        # 5. Users password_hash column (never plaintext)
+        if not _column_exists(cursor, 'users', 'password_hash'):
+            cursor.execute("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL")
+            print("Added password_hash to users table.")
+
+        # 6. Transactions idempotency_key column & unique index
+        if not _column_exists(cursor, 'transactions', 'idempotency_key'):
+            cursor.execute("ALTER TABLE transactions ADD COLUMN idempotency_key VARCHAR(128) DEFAULT NULL")
+            print("Added idempotency_key to transactions table.")
+        if not _index_exists(cursor, 'transactions', 'uniq_txn_idempotency'):
+            cursor.execute(
+                "ALTER TABLE transactions ADD UNIQUE KEY uniq_txn_idempotency (vehicle_id, idempotency_key)"
+            )
+            print("Added uniq_txn_idempotency index to transactions table.")
+
+        # 7. Vehicles approval_status column
+        if not _column_exists(cursor, 'vehicles', 'approval_status'):
             cursor.execute("ALTER TABLE vehicles ADD COLUMN approval_status VARCHAR(20) DEFAULT 'approved'")
             print("Added approval_status to vehicles table.")
 
+        # 8. Documents columns required by upload & admin verification workflows
+        doc_columns = [
+            ('from_date', "VARCHAR(50) DEFAULT NULL"),
+            ('file_path', "VARCHAR(255) DEFAULT NULL"),
+            ('admin_status', "VARCHAR(20) DEFAULT 'approved'"),
+            ('rejection_reason', "VARCHAR(255) DEFAULT NULL"),
+            ('document_number', "VARCHAR(100) DEFAULT NULL"),
+        ]
+        for col_name, col_def in doc_columns:
+            if not _column_exists(cursor, 'documents', col_name):
+                cursor.execute(f"ALTER TABLE documents ADD COLUMN `{col_name}` {col_def}")
+                print(f"Added {col_name} to documents table.")
+
+        # Ensure documents.status supports 'expired'
+        cursor.execute(
+            "ALTER TABLE documents MODIFY COLUMN status ENUM('valid', 'expiring', 'expired', 'invalid') DEFAULT 'valid'"
+        )
+
         conn.commit()
-        conn.close()
-        print("All schema migrations completed successfully!")
+        print(f"All schema migrations for '{db_name}' completed safely!")
     except Exception as e:
         print("Migration error:", e)
+        raise
+    finally:
+        if cursor is not None:
+            cursor.close()
+        if conn is not None:
+            conn.close()
+
 
 if __name__ == '__main__':
     run_migrations()
-

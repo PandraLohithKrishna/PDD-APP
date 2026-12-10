@@ -1,24 +1,18 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
-  Shield, Lock, ArrowRight, Eye, EyeOff, AlertCircle, CheckCircle2,
-  KeyRound, Building2, Sparkles, ArrowLeft, ShieldCheck, UserCheck
+  Shield, ArrowRight, Eye, EyeOff, AlertCircle,
+  KeyRound, Building2, ArrowLeft
 } from 'lucide-react';
-import Logo from '../components/Logo';
+import { adminLogin } from '../services/api';
 
 const AdminLogin = ({ onAdminLogin }) => {
   const navigate = useNavigate();
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('Admin@BorderPass2026');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-
-  const handleAutofillSuperAdmin = () => {
-    setUsername('admin');
-    setPassword('Admin@BorderPass2026');
-    setErrorMessage('');
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -31,41 +25,20 @@ const AdminLogin = ({ onAdminLogin }) => {
 
     setLoading(true);
     try {
-      const response = await fetch('http://localhost:5000/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim(), password: password.trim() })
-      });
-
-      const data = await response.json();
-      if (response.ok && data.status === 'success' && data.admin) {
+      const data = await adminLogin(username.trim(), password);
+      if (data.ok && data.status === 'success' && data.admin) {
         const adminData = {
           ...data.admin,
           role: data.admin.role || 'SUPER_ADMIN',
-          loginTime: new Date().toISOString()
+          isAdmin: true
         };
-        localStorage.setItem('adminUser', JSON.stringify(adminData));
         if (onAdminLogin) onAdminLogin(adminData);
         navigate('/admin/dashboard');
       } else {
         setErrorMessage(data.error || 'Access Denied: Invalid clearance credentials or unauthorized terminal.');
       }
     } catch {
-      // Local fallback for offline evaluation
-      if (username === 'admin' && password === 'Admin@BorderPass2026') {
-        const adminData = {
-          id: 1,
-          username: 'admin',
-          name: 'Central RTO Director',
-          role: 'SUPER_ADMIN',
-          department: 'MoRTH Interstate Enforcement'
-        };
-        localStorage.setItem('adminUser', JSON.stringify(adminData));
-        if (onAdminLogin) onAdminLogin(adminData);
-        navigate('/admin/dashboard');
-      } else {
-        setErrorMessage('Administrative authentication service unreachable.');
-      }
+      setErrorMessage('Administrative authentication service unreachable.');
     } finally {
       setLoading(false);
     }
@@ -210,30 +183,6 @@ const AdminLogin = ({ onAdminLogin }) => {
             {loading ? 'Validating Credentials...' : 'Authenticate Administrative Console'}
             <ArrowRight size={16} />
           </button>
-
-          {/* Evaluator Quick Autofill */}
-          <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--dark-border)', textAlign: 'center' }}>
-            <button
-              type="button"
-              onClick={handleAutofillSuperAdmin}
-              style={{
-                background: 'rgba(243, 168, 71, 0.08)',
-                border: '1px dashed rgba(243, 168, 71, 0.3)',
-                color: 'var(--warm-accent)',
-                padding: '8px 14px',
-                borderRadius: '8px',
-                fontSize: '0.78rem',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                fontWeight: 600
-              }}
-            >
-              <Sparkles size={14} />
-              Autofill Super Admin (admin / Admin@BorderPass2026)
-            </button>
-          </div>
         </form>
 
         <div style={{ marginTop: '24px', textAlign: 'center', fontSize: '0.78rem', color: 'var(--dark-text-muted)' }}>

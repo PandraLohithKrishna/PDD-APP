@@ -1,10 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
-  ShieldCheck, ShieldAlert, AlertTriangle, FileText, CheckCircle2,
-  Clock, Activity, Loader2, MapPin, Navigation, Truck,
-  ArrowRight, TrendingUp, Calendar, ExternalLink, RefreshCw, XCircle,
-  Building2, Check, Sun, Cloud, CloudRain, CloudFog, CloudLightning, Thermometer
+  FileText, Clock, Loader2, Navigation,
+  RefreshCw, Sun, Cloud, CloudRain, CloudFog, CloudLightning,
+  Thermometer, MapPin, Truck, TrendingUp
 } from 'lucide-react';
 import {
   ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid
@@ -13,7 +12,6 @@ import { getCompliance, getDocuments, getTaxAnalytics, getTransitHistory } from 
 import { fetchCurrentLocationWeather } from '../services/weatherService';
 
 const Dashboard = ({ activeVehicle }) => {
-  const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [complianceData, setComplianceData] = useState(null);
   const [documents, setDocuments] = useState([]);
@@ -22,7 +20,7 @@ const Dashboard = ({ activeVehicle }) => {
   const [weather, setWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(true);
 
-  const loadWeather = async () => {
+  const loadWeather = useCallback(async () => {
     setWeatherLoading(true);
     try {
       const data = await fetchCurrentLocationWeather(activeVehicle);
@@ -32,9 +30,9 @@ const Dashboard = ({ activeVehicle }) => {
     } finally {
       setWeatherLoading(false);
     }
-  };
+  }, [activeVehicle]);
 
-  const loadDashboardData = async () => {
+  const loadDashboardData = useCallback(async () => {
     if (!activeVehicle) return;
     setLoading(true);
     try {
@@ -62,12 +60,20 @@ const Dashboard = ({ activeVehicle }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeVehicle]);
 
   useEffect(() => {
-    loadDashboardData();
-    loadWeather();
-  }, [activeVehicle]);
+    let active = true;
+    const init = async () => {
+      if (active) {
+        await Promise.all([loadDashboardData(), loadWeather()]);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, [loadDashboardData, loadWeather]);
 
   if (loading) {
     return (

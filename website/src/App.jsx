@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, Outlet } from 'react-router-dom';
 import Landing from './pages/Landing';
 import Auth from './pages/Auth';
@@ -13,10 +13,11 @@ import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import BottomNav from './components/BottomNav';
 import { initBorderAlerts } from './services/alertService';
+import { getSessionMe, apiLogout } from './services/api';
 import './index.css';
 
 // Unified Application Shell (enforces strict Driver vs Admin role menus)
-const PortalLayout = ({ user, setUser, adminUser, isAdmin, activeVehicle, setActiveVehicle, onLogout }) => {
+const PortalLayout = ({ user, adminUser, isAdmin, activeVehicle, setActiveVehicle, onLogout }) => {
   if (!user) {
     return <Navigate to="/auth" replace />;
   }
@@ -30,7 +31,6 @@ const PortalLayout = ({ user, setUser, adminUser, isAdmin, activeVehicle, setAct
       <div style={{ flex: 1, marginLeft: 'var(--sidebar-width)', display: 'flex', flexDirection: 'column', minHeight: '100vh' }}>
         <Header
           user={user}
-          setUser={setUser}
           adminUser={adminUser}
           isAdmin={isAdmin}
           activeVehicle={activeVehicle}
@@ -49,34 +49,55 @@ const PortalLayout = ({ user, setUser, adminUser, isAdmin, activeVehicle, setAct
 };
 
 function App() {
-  const [user, setUser] = useState(() => {
-    const savedUser = localStorage.getItem('user');
-    if (!savedUser) return null;
-    try {
-      return JSON.parse(savedUser);
-    } catch {
-      return null;
-    }
-  });
-
-  const [adminUser, setAdminUser] = useState(() => {
-    const savedAdmin = localStorage.getItem('adminUser');
-    if (!savedAdmin) return null;
-    try {
-      return JSON.parse(savedAdmin);
-    } catch {
-      return null;
-    }
-  });
-
-  const isAdmin = Boolean(user && (user.isAdmin === true || user.role === 'SUPER_ADMIN'));
-
+  const [user, setUser] = useState(null);
+  const [adminUser, setAdminUser] = useState(null);
+  const [sessionReady, setSessionReady] = useState(false);
   const [activeVehicle, setActiveVehicle] = useState(() => {
-    return localStorage.getItem('activeVehicle') || user?.activeVehicle || 'GJ 08 AS 5432';
+    return localStorage.getItem('activeVehicle') || '';
   });
+
+  // Never trust client-stored role or user flags across restarts; always verify with /api/auth/me.
+  useEffect(() => {
+    try {
+      localStorage.removeItem('user');
+      localStorage.removeItem('adminUser');
+    } catch {
+      // Ignore storage errors
+    }
+
+    let active = true;
+    const bootstrapSession = async () => {
+      const res = await getSessionMe();
+      if (!active) return;
+      if (res && res.authenticated && res.session) {
+        const s = res.session;
+        if (s.isAdmin) {
+          setAdminUser(s);
+          setUser(s);
+        } else {
+          setAdminUser(null);
+          setUser(s);
+          if (s.activeVehicle) {
+            setActiveVehicle(s.activeVehicle);
+          }
+        }
+      }
+      setSessionReady(true);
+    };
+    bootstrapSession();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isAdmin = Boolean(
+    user && (user.isAdmin === true || user.role === 'SUPER_ADMIN' || user.role === 'ADMIN')
+  );
 
   useEffect(() => {
-    localStorage.setItem('activeVehicle', activeVehicle);
+    if (activeVehicle) {
+      localStorage.setItem('activeVehicle', activeVehicle);
+    }
   }, [activeVehicle]);
 
   useEffect(() => {
@@ -85,33 +106,42 @@ function App() {
     }
   }, [user, isAdmin]);
 
-  const handleLogout = () => {
-    localStorage.removeItem('user');
-    localStorage.removeItem('adminUser');
+  const handleLogout = async () => {
+    await apiLogout();
+    try {
+      localStorage.removeItem('user');
+      localStorage.removeItem('adminUser');
+    } catch {
+      // Ignore storage errors
+    }
     setUser(null);
     setAdminUser(null);
   };
 
   const handleLogin = (sessionData) => {
-    const adminSession = sessionData.isAdmin === true || sessionData.role === 'SUPER_ADMIN';
+    const adminSession = sessionData.isAdmin === true || sessionData.role === 'SUPER_ADMIN' || sessionData.role === 'ADMIN';
     if (adminSession) {
-      const normalizedAdmin = { ...sessionData, isAdmin: true, role: 'SUPER_ADMIN' };
+      const normalizedAdmin = { ...sessionData, isAdmin: true, role: sessionData.role || 'SUPER_ADMIN' };
       setAdminUser(normalizedAdmin);
       setUser(normalizedAdmin);
-      localStorage.setItem('adminUser', JSON.stringify(normalizedAdmin));
-      localStorage.setItem('user', JSON.stringify(normalizedAdmin));
     } else {
       const normalizedDriver = { ...sessionData, isAdmin: false, role: 'driver' };
       setAdminUser(null);
       setUser(normalizedDriver);
-      localStorage.removeItem('adminUser');
-      localStorage.setItem('user', JSON.stringify(normalizedDriver));
     }
 
     if (sessionData.activeVehicle) {
       setActiveVehicle(sessionData.activeVehicle);
     }
   };
+
+  if (!sessionReady) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--light-bg)', color: 'var(--text-secondary)', fontWeight: 600 }}>
+        Verifying BorderPass session...
+      </div>
+    );
+  }
 
   return (
     <BrowserRouter>
@@ -142,7 +172,6 @@ function App() {
           element={
             <PortalLayout
               user={user}
-              setUser={setUser}
               adminUser={adminUser}
               isAdmin={isAdmin}
               activeVehicle={activeVehicle}

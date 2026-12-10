@@ -1,5 +1,3 @@
-import React from 'react';
-
 const Logo = ({ size = 32, withText = false, subtitle = true, className = "" }) => {
   return (
     <div className={`flex items-center gap-3 ${className}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '12px' }}>

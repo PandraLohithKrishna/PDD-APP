@@ -12,7 +12,6 @@ const COMMON_BORDERS = [
   { from: 'West Bengal', to: 'Odisha', name: 'Jaleswar Border (NH-16)', lat: 21.815, lng: 87.214 }
 ];
 
-let watchId = null;
 let activeRouteCheckpoints = [];
 let notifiedIds = new Set();
 const ALERT_DISTANCE_KM = 5;
@@ -55,7 +54,7 @@ export const initBorderAlerts = async () => {
 
     // Start watching position automatically using HTML5 Geolocation
     if ("geolocation" in navigator) {
-      watchId = navigator.geolocation.watchPosition(
+      navigator.geolocation.watchPosition(
         (position) => {
           const { latitude, longitude } = position.coords;
 

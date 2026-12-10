@@ -1,11 +1,11 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
-  Truck, ArrowRight, Eye, EyeOff, ShieldCheck, CheckCircle2,
-  AlertCircle, Lock, Phone, User, Mail, Sparkles, ArrowLeft, Shield
+  Truck, ArrowRight, Eye, EyeOff, CheckCircle2,
+  AlertCircle, Lock, Phone, User, Mail, ArrowLeft
 } from 'lucide-react';
 import Logo from '../components/Logo';
-import { apiLogin, apiSignup } from '../services/api';
+import { apiLogin, apiSignup, requestPasswordReset } from '../services/api';
 
 const DriverAuth = ({ onLogin }) => {
   const navigate = useNavigate();
@@ -18,25 +18,14 @@ const DriverAuth = ({ onLogin }) => {
   const [errorMessage, setErrorMessage] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
 
-  // Form Fields
+  // Form Fields (never prefilled with hardcoded credentials)
   const [name, setName] = useState('');
-  const [phone, setPhone] = useState('8688234908');
+  const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
-  const [vehicleNo, setVehicleNo] = useState('GJ 08 AS 5432');
+  const [vehicleNo, setVehicleNo] = useState('');
   const [vehicleType, setVehicleType] = useState('Heavy Wheeler');
-  const [password, setPassword] = useState('pass123');
-  const [confirmPassword, setConfirmPassword] = useState('pass123');
-
-  const handleDemoAutofill = () => {
-    setName('Akash Kumar');
-    setPhone('8688234908');
-    setEmail('akash.driver@transitfleet.in');
-    setVehicleNo('GJ 08 AS 5432');
-    setVehicleType('Heavy Wheeler');
-    setPassword('pass123');
-    setConfirmPassword('pass123');
-    setErrorMessage('');
-  };
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -88,14 +77,16 @@ const DriverAuth = ({ onLogin }) => {
             role: 'driver',
             activeVehicle: vehicleNo.trim().toUpperCase()
           };
-          localStorage.setItem('user', JSON.stringify(userData));
-          localStorage.setItem('activeVehicle', userData.activeVehicle);
           if (onLogin) onLogin(userData);
           navigate('/driver/dashboard');
         } else {
           setErrorMessage(res.error || 'Registration failed. Please try again.');
         }
       } else if (mode === 'login') {
+        if (!password) {
+          setErrorMessage('Password is required to sign in.');
+          return;
+        }
         const res = await apiLogin(phone.trim(), password, vehicleNo.trim().toUpperCase());
         if (res && res.status === 'success' && res.user) {
           const userData = {
@@ -103,16 +94,14 @@ const DriverAuth = ({ onLogin }) => {
             role: 'driver',
             activeVehicle: res.user.activeVehicle || vehicleNo.trim().toUpperCase()
           };
-          localStorage.setItem('user', JSON.stringify(userData));
-          localStorage.setItem('activeVehicle', userData.activeVehicle);
           if (onLogin) onLogin(userData);
           navigate('/driver/dashboard');
         } else {
           setErrorMessage(res.error || 'Login failed. Please verify credentials.');
         }
       } else if (mode === 'forgot') {
-        setSuccessMessage('Password reset link sent to registered mobile/email.');
-        setTimeout(() => setMode('login'), 2500);
+        const res = await requestPasswordReset(phone.trim());
+        setErrorMessage(res.error || 'Automated password reset is unavailable because no SMS/OTP provider is configured.');
       }
     } catch (err) {
       setErrorMessage(err.message || 'Authentication service offline. Please try again.');
@@ -443,29 +432,6 @@ const DriverAuth = ({ onLogin }) => {
               Back to Sign In
             </button>
           )}
-
-          {/* Evaluator Quick Demo Autofill */}
-          <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px solid var(--dark-border)', textAlign: 'center' }}>
-            <button
-              type="button"
-              onClick={handleDemoAutofill}
-              style={{
-                background: 'rgba(255, 255, 255, 0.04)',
-                border: '1px dashed var(--dark-border)',
-                color: 'var(--dark-text-secondary)',
-                padding: '8px 14px',
-                borderRadius: '8px',
-                fontSize: '0.78rem',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}
-            >
-              <Sparkles size={14} color="var(--warm-accent)" />
-              Autofill Verified Demo Driver (GJ 08 AS 5432)
-            </button>
-          </div>
         </form>
 
         {/* Link to Admin Portal */}

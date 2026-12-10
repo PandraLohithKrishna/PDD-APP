@@ -1,4 +1,3 @@
-import React from 'react';
 import { Truck, Shield, ShieldCheck } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 

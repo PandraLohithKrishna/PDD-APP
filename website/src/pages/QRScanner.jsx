@@ -1,11 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   Scan, Camera, FileText, CheckCircle2, ShieldAlert, AlertTriangle,
   Loader2, ArrowLeft, Check, UserCheck, ShieldCheck, Printer, Building2,
-  RefreshCw, Shield, Clock, Award, AlertCircle
+  RefreshCw, Shield, Clock, Award
 } from 'lucide-react';
-import { getCompliance, getDocuments, getVehicles, verifyDriverFace, getNetworkInfo } from '../services/api';
+import { getCompliance, getDocuments, getVehicles, verifyDriverFace, getNetworkInfo, verifyCheckpostPass } from '../services/api';
 import { evaluateComplianceSignal, extractVehicleNoFromQr } from '../utils/complianceSignal';
 import { Html5QrcodeScanner } from 'html5-qrcode';
 
@@ -26,7 +26,12 @@ const findMatchingDoc = (docs, keywords) => {
 
 const QRScanner = ({ activeVehicle }) => {
   const [activeTab, setActiveTab] = useState('my-qr'); // 'my-qr' | 'scan' | 'face'
-  const [myVehicleNo, setMyVehicleNo] = useState(activeVehicle || '');
+  const [myVehicleOverride] = useState('');
+  const [prevActiveVehicle, setPrevActiveVehicle] = useState(activeVehicle);
+  if (activeVehicle !== prevActiveVehicle) {
+    setPrevActiveVehicle(activeVehicle);
+  }
+  const myVehicleNo = myVehicleOverride || activeVehicle || '';
   const [myCompliance, setMyCompliance] = useState(null);
   const [myVerifiedDocs, setMyVerifiedDocs] = useState([]);
   const [myLoading, setMyLoading] = useState(false);
@@ -48,17 +53,9 @@ const QRScanner = ({ activeVehicle }) => {
   const [faceVerifying, setFaceVerifying] = useState(false);
   const [faceResult, setFaceResult] = useState(null); // null | 'success' | 'error'
   const [faceMessage, setFaceMessage] = useState('');
-  const [faceErrorDetails, setFaceErrorDetails] = useState(null);
-
-  // 1. Sync active vehicle
-  useEffect(() => {
-    if (activeVehicle) {
-      setMyVehicleNo(activeVehicle);
-    }
-  }, [activeVehicle]);
 
   // 2. Fetch My Vehicle Compliance & Documents
-  const fetchMyData = async (vNo) => {
+  const fetchMyData = useCallback(async (vNo) => {
     const target = (vNo || myVehicleNo).trim();
     if (!target) return;
     setMyLoading(true);
@@ -92,11 +89,18 @@ const QRScanner = ({ activeVehicle }) => {
     } finally {
       setMyLoading(false);
     }
-  };
+  }, [myVehicleNo]);
 
   useEffect(() => {
-    fetchMyData(myVehicleNo);
-  }, [myVehicleNo]);
+    let active = true;
+    const init = async () => {
+      if (active) await fetchMyData(myVehicleNo);
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, [myVehicleNo, fetchMyData]);
 
   // 3. Fetch available vehicles & laptop LAN/Hotspot IP
   useEffect(() => {
@@ -112,7 +116,7 @@ const QRScanner = ({ activeVehicle }) => {
       if (res && res.status === "success" && res.vehicles && res.vehicles.length > 0) {
         setAvailableVehicles(res.vehicles);
         setSelectedSimVehicle(res.vehicles[0].vehicle_no);
-        setPersonScanning(res.vehicles[0].driver_name || 'Akash');
+        setPersonScanning(res.vehicles[0].driver_name || '');
       }
     };
 
@@ -120,46 +124,27 @@ const QRScanner = ({ activeVehicle }) => {
     refreshNetwork();
   }, []);
 
-  // 4. Initialize Camera Scanner for Checkpost Inspector
-  useEffect(() => {
-    if (activeTab === 'scan' && !scannedVehicle) {
-      let scanner = null;
-      try {
-        scanner = new Html5QrcodeScanner(
-          "qr-reader-container",
-          { fps: 10, qrbox: { width: 240, height: 240 } },
-          false
-        );
-
-        const onScanSuccess = (decodedText) => {
-          const extracted = extractVehicleNoFromQr(decodedText);
-          if (extracted) {
-            handleScanSuccess(extracted);
-          }
-          if (scanner) scanner.clear();
-        };
-
-        scanner.render(onScanSuccess, () => {});
-      } catch (e) {
-        console.warn("Scanner init bypassed", e);
-      }
-
-      return () => {
-        if (scanner) scanner.clear().catch(() => {});
-      };
-    }
-  }, [activeTab, scannedVehicle]);
-
-  const handleScanSuccess = async (vehicleNo) => {
+  const handleScanSuccess = useCallback(async (vehicleNo, passToken = '') => {
     const cleanNo = vehicleNo.trim().toUpperCase();
     setScannedVehicle(cleanNo);
     setScanLoading(true);
     setFaceResult(null);
     setFaceMessage('');
-    setFaceErrorDetails(null);
     setClearanceStatus('');
-    
+
     try {
+      if (passToken) {
+        const res = await verifyCheckpostPass(cleanNo, passToken);
+        if (res && res.status === "success") {
+          setScannedCompliance(res);
+          setScannedDocs(res.documents || []);
+        } else {
+          setScannedCompliance(null);
+          setScannedDocs([]);
+        }
+        return;
+      }
+
       const [compRes, docRes] = await Promise.all([
         getCompliance(cleanNo),
         getDocuments(cleanNo)
@@ -181,14 +166,50 @@ const QRScanner = ({ activeVehicle }) => {
     } finally {
       setScanLoading(false);
     }
-  };
+  }, []);
+
+  // 4. Initialize Camera Scanner for Checkpost Inspector
+  useEffect(() => {
+    if (activeTab === 'scan' && !scannedVehicle) {
+      let scanner = null;
+      try {
+        scanner = new Html5QrcodeScanner(
+          "qr-reader-container",
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          false
+        );
+
+        const onScanSuccess = (decodedText) => {
+          const extracted = extractVehicleNoFromQr(decodedText);
+          let passTok = '';
+          try {
+            const match = String(decodedText).match(/[?&]token=([^&#]+)/i);
+            if (match && match[1]) passTok = decodeURIComponent(match[1]);
+          } catch {
+            passTok = '';
+          }
+          if (extracted) {
+            handleScanSuccess(extracted, passTok);
+          }
+          if (scanner) scanner.clear();
+        };
+
+        scanner.render(onScanSuccess, () => {});
+      } catch (e) {
+        console.warn("Scanner init bypassed", e);
+      }
+
+      return () => {
+        if (scanner) scanner.clear().catch(() => {});
+      };
+    }
+  }, [activeTab, scannedVehicle, handleScanSuccess]);
 
   const handleVerifyFace = async (targetVehicle) => {
     if (!targetVehicle) return;
     setFaceVerifying(true);
     setFaceResult(null);
     setFaceMessage('');
-    setFaceErrorDetails(null);
 
     try {
       await new Promise(r => setTimeout(r, 1200));
@@ -199,12 +220,11 @@ const QRScanner = ({ activeVehicle }) => {
         setFaceMessage(res.message);
       } else {
         setFaceResult('error');
-        setFaceMessage(res.message || 'Error: Face registered to another driver profile.');
-        setFaceErrorDetails(res);
+        setFaceMessage(res.message || 'Driver-vehicle mismatch.');
       }
     } catch {
       setFaceResult('error');
-      setFaceMessage('Face biometric verification offline or failed. Please retry.');
+      setFaceMessage('Driver check offline or failed. Please retry.');
     } finally {
       setFaceVerifying(false);
     }
@@ -217,7 +237,6 @@ const QRScanner = ({ activeVehicle }) => {
     setClearanceStatus('');
     setFaceResult(null);
     setFaceMessage('');
-    setFaceErrorDetails(null);
   };
 
   const handleApproveCheckpost = () => {
@@ -239,7 +258,8 @@ const QRScanner = ({ activeVehicle }) => {
     }
     return origin;
   };
-  const qrData = `${resolveQrOrigin()}/verify/${encodeURIComponent(cleanVehiclePlate)}`;
+  const passToken = myCompliance?.pass_token || '';
+  const qrData = `${resolveQrOrigin()}/verify/${encodeURIComponent(cleanVehiclePlate)}${passToken ? `?token=${encodeURIComponent(passToken)}` : ''}`;
 
   return (
     <div className="animate-fade-in">

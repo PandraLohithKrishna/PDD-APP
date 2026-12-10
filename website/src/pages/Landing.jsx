@@ -1,10 +1,8 @@
-import React, { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  ShieldCheck, ArrowRight, MapPin, QrCode, FileText, CheckCircle2,
-  Clock, Shield, Award, Navigation, Truck, Zap, Lock, ChevronRight,
-  Sparkles, Layers, Activity, Smartphone, BarChart3, AlertCircle,
-  Building2, Check, ExternalLink, Globe, KeyRound, RefreshCw, UserCheck
+  ShieldCheck, ArrowRight, Shield, Check, Building2,
+  Navigation, Lock, ChevronRight, AlertCircle, UserCheck
 } from 'lucide-react';
 import Logo from '../components/Logo';
 import Truck3DCanvas from '../components/Truck3DCanvas';
@@ -501,14 +499,14 @@ const Landing = () => {
                   <span style={{ fontSize: '0.72rem', color: 'var(--dark-text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Transit Corridor</span>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginTop: '6px' }}>
                     {calcResult.route.map((st, idx) => (
-                      <React.Fragment key={idx}>
+                      <Fragment key={idx}>
                         <span style={{ fontWeight: 700, color: idx === 0 ? 'var(--primary-accent)' : idx === calcResult.route.length - 1 ? 'var(--secondary-accent)' : '#FFFFFF' }}>
                           {st}
                         </span>
                         {idx < calcResult.route.length - 1 && (
                           <ChevronRight size={16} color="var(--dark-text-muted)" />
                         )}
-                      </React.Fragment>
+                      </Fragment>
                     ))}
                   </div>
                 </div>

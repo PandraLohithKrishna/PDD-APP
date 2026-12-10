@@ -6,7 +6,7 @@ import { extractDocumentDates } from '../services/api';
 export const normalizeDateString = (str) => {
   if (!str) return null;
   const s = str.trim();
-  const parts = s.split(/[/\-\.]/);
+  const parts = s.split(/[-/.]/);
   if (parts.length === 3) {
     if (parts[0].length <= 2 && parts[2].length === 4) {
       const day = parts[0].padStart(2, '0');
@@ -32,10 +32,10 @@ export const parseDatesFromText = (text) => {
   const clean = text.replace(/[ \t]+/g, ' ');
 
   // Look for From patterns (Registration date, Policy start, Issue date)
-  const fromRegex = /(?:Valid\s+From|Policy\s+Start|Date\s+of\s+(?:Issue|Registration|Test|Effect)|Registered\s+On|Issued\s+On|Start\s+Date|From\s*:)\s*[:\-]?\s*([0-9]{1,2}[/\-\.][0-9]{1,2}[/\-\.][0-9]{2,4}|[0-9]{4}[/\-\.][0-9]{1,2}[/\-\.][0-9]{1,2})/i;
-  
+  const fromRegex = /(?:Valid\s+From|Policy\s+Start|Date\s+of\s+(?:Issue|Registration|Test|Effect)|Registered\s+On|Issued\s+On|Start\s+Date|From\s*:)\s*[:-]?\s*([0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{2,4}|[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2})/i;
+
   // Look for To / Expiry patterns (Valid until, Policy expiry, Expiration date)
-  const toRegex = /(?:Valid\s+(?:Until|Upto|To|Till)|Registration\s+Valid\s+Until|Policy\s+Expiry|Expiry\s+Date|Expires\s+On|Permit\s+Upto|Valid\s+Through|To\s*:)\s*[:\-]?\s*([0-9]{1,2}[/\-\.][0-9]{1,2}[/\-\.][0-9]{2,4}|[0-9]{4}[/\-\.][0-9]{1,2}[/\-\.][0-9]{1,2})/i;
+  const toRegex = /(?:Valid\s+(?:Until|Upto|To|Till)|Registration\s+Valid\s+Until|Policy\s+Expiry|Expiry\s+Date|Expires\s+On|Permit\s+Upto|Valid\s+Through|To\s*:)\s*[:-]?\s*([0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{2,4}|[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2})/i;
 
   const mFrom = clean.match(fromRegex);
   const mTo = clean.match(toRegex);
@@ -45,7 +45,7 @@ export const parseDatesFromText = (text) => {
 
   // General fallback: collect all date sequences
   if (!fromDate || !toDate) {
-    const all = clean.match(/\b([0-9]{1,2}[/\-\.][0-9]{1,2}[/\-\.][0-9]{4}|[0-9]{4}[/\-\.][0-9]{1,2}[/\-\.][0-9]{1,2})\b/g);
+    const all = clean.match(/\b([0-9]{1,2}[-/.][0-9]{1,2}[-/.][0-9]{4}|[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2})\b/g);
     if (all && all.length > 0) {
       if (!fromDate) fromDate = normalizeDateString(all[0]);
       if (!toDate) {
@@ -88,7 +88,7 @@ export const scanDocumentForDates = async (file) => {
       const worker = await createWorker('eng');
       const ret = await worker.recognize(file);
       await worker.terminate();
-      
+
       const parsed = parseDatesFromText(ret.data.text || '');
       return {
         fromDate: parsed.fromDate,

@@ -1,55 +1,74 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useState, useEffect, useCallback } from 'react';
+import { useParams, Link, useSearchParams } from 'react-router-dom';
 import {
   ShieldCheck, ShieldAlert, AlertTriangle, FileText,
   RefreshCw, Loader2, Truck, Phone, User, ArrowLeft
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { getCompliance, getDocuments } from '../services/api';
+import { verifyCheckpostPass } from '../services/api';
 import { evaluateComplianceSignal } from '../utils/complianceSignal';
 import { determineDocumentStatusClient } from '../utils/offlineDocVault';
 
 const OfficerVerify = () => {
   const { vehicleNo } = useParams();
+  const [searchParams] = useSearchParams();
   const decodedVehicle = decodeURIComponent(vehicleNo || '').trim().toUpperCase();
+  const passToken = searchParams.get('token') || '';
 
   const [compliance, setCompliance] = useState(null);
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
-  const loadVerification = async () => {
+  const loadVerification = useCallback(async () => {
     if (!decodedVehicle) return;
     setLoading(true);
     setNotFound(false);
     try {
-      const [compRes, docRes] = await Promise.all([
-        getCompliance(decodedVehicle),
-        getDocuments(decodedVehicle)
-      ]);
+      const res = await verifyCheckpostPass(decodedVehicle, passToken);
 
-      if (compRes && compRes.status === 'success' && compRes.compliance_status) {
-        setCompliance(compRes);
+      if (res && res.status === 'success' && res.compliance_status) {
+        setCompliance(res);
+        setDocs(res.documents || []);
       } else {
         setCompliance(null);
-        setNotFound(true);
-      }
-
-      if (docRes && docRes.status === 'success' && docRes.documents) {
-        setDocs(docRes.documents);
-      } else {
         setDocs([]);
+        setNotFound(true);
       }
     } catch {
       setNotFound(true);
     } finally {
       setLoading(false);
     }
-  };
+  }, [decodedVehicle, passToken]);
 
   useEffect(() => {
-    loadVerification();
-  }, [decodedVehicle]);
+    let active = true;
+    const init = async () => {
+      if (!decodedVehicle) return;
+      try {
+        const res = await verifyCheckpostPass(decodedVehicle, passToken);
+        if (!active) return;
+        if (res && res.status === 'success' && res.compliance_status) {
+          setCompliance(res);
+          setDocs(res.documents || []);
+          setNotFound(false);
+        } else {
+          setCompliance(null);
+          setDocs([]);
+          setNotFound(true);
+        }
+      } catch {
+        if (active) setNotFound(true);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, [decodedVehicle, passToken]);
 
   const signal = evaluateComplianceSignal(compliance, docs, notFound);
 

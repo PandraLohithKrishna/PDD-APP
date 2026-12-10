@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ShieldAlert, CheckCircle2, XCircle, FileText, ArrowLeft,
-  Clock, Truck, User, AlertCircle, RefreshCw, Loader2, Eye
+  CheckCircle2, XCircle, FileText, ArrowLeft,
+  RefreshCw, Loader2
 } from 'lucide-react';
 import { getAdminDocuments, reviewAdminDocument } from '../services/api';
 
@@ -13,7 +13,7 @@ const AdminReview = () => {
   const [actionLoading, setActionLoading] = useState(null);
   const [feedbackMessage, setFeedbackMessage] = useState(null);
 
-  const fetchAdminDocs = async () => {
+  const fetchAdminDocs = useCallback(async () => {
     setLoading(true);
     try {
       const res = await getAdminDocuments();
@@ -25,10 +25,26 @@ const AdminReview = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    fetchAdminDocs();
+    let active = true;
+    const init = async () => {
+      try {
+        const res = await getAdminDocuments();
+        if (active && res && res.documents) {
+          setDocs(res.documents);
+        }
+      } catch (e) {
+        console.error('Error fetching admin docs:', e);
+      } finally {
+        if (active) setLoading(false);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleAction = async (docId, action) => {

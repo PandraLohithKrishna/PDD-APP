@@ -1,13 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   FileText, Upload, CheckCircle2, AlertTriangle, ShieldCheck,
-  AlertCircle, Eye, RefreshCw, Loader2, Sparkles, X, XCircle,
-  Clock, ShieldAlert, ArrowRight, Download, Check, WifiOff, CloudUpload
+  AlertCircle, Eye, Loader2, X, XCircle, Clock,
+  Download, WifiOff, CloudUpload
 } from 'lucide-react';
-import { getDocuments, uploadDocument, syncOfflineDocuments, getDocumentFileUrl } from '../services/api';
+import { getDocuments, uploadDocument, syncOfflineDocuments, fetchDocumentFile } from '../services/api';
 import { scanDocumentForDates } from '../utils/ocrScanner';
-import { getCachedFileBlob, saveCachedFileBlob } from '../utils/offlineDocVault';
 
 const MANDATORY_DOCS = [
   'Vehicle RC',
@@ -26,7 +24,6 @@ const Documents = ({ activeVehicle }) => {
   const [selectedDocType, setSelectedDocType] = useState('Vehicle RC');
   const [uploadFile, setUploadFile] = useState(null);
   const [expiryDate, setExpiryDate] = useState('');
-  const [documentNo, setDocumentNo] = useState('');
   const [ocrLoading, setOcrLoading] = useState(false);
   const [uploadSubmitting, setUploadSubmitting] = useState(false);
   const [uploadMessage, setUploadMessage] = useState(null);
@@ -47,7 +44,7 @@ const Documents = ({ activeVehicle }) => {
   const [previewError, setPreviewError] = useState('');
   const fileInputRef = useRef(null);
 
-  const fetchDocs = async () => {
+  const fetchDocs = useCallback(async () => {
     if (!activeVehicle) return;
     setLoading(true);
     try {
@@ -62,9 +59,9 @@ const Documents = ({ activeVehicle }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeVehicle]);
 
-  const handleSyncPending = async (silent = false) => {
+  const handleSyncPending = useCallback(async (silent = false) => {
     if (!activeVehicle || !navigator.onLine) return;
     setSyncingOffline(true);
     try {
@@ -85,7 +82,7 @@ const Documents = ({ activeVehicle }) => {
     } finally {
       setSyncingOffline(false);
     }
-  };
+  }, [activeVehicle, fetchDocs]);
 
   useEffect(() => {
     const onOnline = () => {
@@ -103,7 +100,7 @@ const Documents = ({ activeVehicle }) => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
     };
-  }, [activeVehicle]);
+  }, [activeVehicle, fetchDocs, handleSyncPending]);
 
   useEffect(() => {
     const init = async () => {
@@ -113,7 +110,7 @@ const Documents = ({ activeVehicle }) => {
       await fetchDocs();
     };
     init();
-  }, [activeVehicle]);
+  }, [activeVehicle, fetchDocs, handleSyncPending]);
 
   useEffect(() => {
     let active = true;
@@ -130,26 +127,12 @@ const Documents = ({ activeVehicle }) => {
       setPreviewLoading(true);
       setPreviewError('');
       setPreviewUrl('');
-      const docType = previewDoc.name || previewDoc.type;
 
       try {
-        const cached = await getCachedFileBlob(activeVehicle, docType);
-        if (cached && cached.blob) {
-          createdUrl = URL.createObjectURL(cached.blob);
-          if (active) {
-            setPreviewUrl(createdUrl);
-            setPreviewMime(cached.mimeType || cached.blob.type || '');
-            setPreviewLoading(false);
-          }
-          return;
-        }
-
         if (navigator.onLine && previewDoc.id) {
-          const response = await fetch(getDocumentFileUrl(previewDoc.id));
+          const response = await fetchDocumentFile(previewDoc.id);
           if (!response.ok) throw new Error('File unavailable on server.');
           const blob = await response.blob();
-          const fileName = String(previewDoc.file_path || docType).split(/[/\\]/).pop();
-          await saveCachedFileBlob(activeVehicle, docType, blob, fileName, blob.type);
           createdUrl = URL.createObjectURL(blob);
           if (active) {
             setPreviewUrl(createdUrl);
@@ -160,7 +143,7 @@ const Documents = ({ activeVehicle }) => {
         }
 
         if (active) {
-          setPreviewError('Document scan is not cached on this device yet. Connect to signal once to cache the full PDF/image for offline viewing.');
+          setPreviewError('Document scans are not cached unencrypted offline. Connect to the server to view this file.');
           setPreviewLoading(false);
         }
       } catch (err) {
@@ -191,7 +174,7 @@ const Documents = ({ activeVehicle }) => {
       const dates = await scanDocumentForDates(file);
       if (dates.toDate) setExpiryDate(dates.toDate);
       if (dates.offline && !dates.toDate) {
-        setOcrHint('Offline mode: enter or verify the Expiry Date below. Your file will be stored locally and synced automatically when signal returns.');
+        setOcrHint('Offline mode: automatic date extraction requires server connectivity.');
       }
     } catch (ocrErr) {
       console.warn('OCR auto-extract note:', ocrErr);
@@ -303,8 +286,8 @@ const Documents = ({ activeVehicle }) => {
               <strong>{!isOnline || usingOfflineVault ? 'No Signal / Offline Vault Active: ' : 'Pending Cloud Sync: '}</strong>
               <span style={{ color: 'var(--text-secondary)' }}>
                 {!isOnline || usingOfflineVault
-                  ? 'Displaying locally stored certificates and expiry checks. Any certificate you upload or preview works offline and syncs automatically once signal returns.'
-                  : `${pendingSyncCount} certificate upload(s) saved offline are waiting to sync with RTO cloud.`}
+                  ? 'Displaying cached certificate metadata (expiry dates & statuses only). Document files require an online connection.'
+                  : `${pendingSyncCount} certificate upload(s) awaiting sync.`}
               </span>
             </div>
           </div>
@@ -392,10 +375,10 @@ const Documents = ({ activeVehicle }) => {
                   borderLeft: adminStatus === 'approved' && validity === 'valid'
                     ? '4px solid var(--status-valid)'
                     : adminStatus === 'pending'
-                    ? '4px solid var(--status-pending)'
-                    : adminStatus === 'rejected'
-                    ? '4px solid var(--status-expired)'
-                    : '4px solid var(--status-expiring)'
+                      ? '4px solid var(--status-pending)'
+                      : adminStatus === 'rejected'
+                        ? '4px solid var(--status-expired)'
+                        : '4px solid var(--status-expiring)'
                 }}
               >
                 <div>
@@ -662,7 +645,7 @@ const Documents = ({ activeVehicle }) => {
                   disabled={uploadSubmitting}
                   className="btn btn-primary"
                 >
-                  {uploadSubmitting ? 'Saving...' : (isOnline ? 'Submit for RTO Approval' : 'Save to Offline Vault')}
+                  {uploadSubmitting ? 'Saving...' : 'Submit for RTO Approval'}
                 </button>
               </div>
             </form>

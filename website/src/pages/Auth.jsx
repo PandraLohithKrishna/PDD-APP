@@ -1,12 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
-  Truck, Shield, ArrowRight, Eye, EyeOff, CheckCircle2,
-  AlertCircle, Lock, Phone, User, Mail, Sparkles, ArrowLeft,
-  Building2, KeyRound, Check
+  Truck, Shield, ArrowRight, Eye, EyeOff,
+  AlertCircle, Lock, Phone, ArrowLeft,
+  Building2, KeyRound
 } from 'lucide-react';
 import Logo from '../components/Logo';
-import { apiLogin, apiSignup } from '../services/api';
+import { apiLogin, apiSignup, adminLogin } from '../services/api';
 
 const normalizePhone = (raw) => {
   let digits = String(raw || '').replace(/\D/g, '');
@@ -26,106 +26,47 @@ const Auth = ({ onLogin }) => {
   const initialRole = searchParams.get('role') === 'admin' ? 'admin' : 'driver';
   const initialMode = searchParams.get('mode') === 'signup' ? 'register' : 'login';
 
-  const [portalRole, setPortalRole] = useState(initialRole);
-  const [driverMode, setDriverMode] = useState(initialMode); // 'login' | 'register'
-
-  useEffect(() => {
-    const r = searchParams.get('role');
-    if (r === 'admin' || r === 'driver') {
-      setPortalRole(r);
-    }
-    const m = searchParams.get('mode');
-    if (m === 'signup') {
-      setDriverMode('register');
-    } else if (m === 'login') {
-      setDriverMode('login');
-    }
-  }, [searchParams]);
+  const [portalRoleOverride, setPortalRoleOverride] = useState(null);
+  const [driverModeOverride, setDriverModeOverride] = useState(null);
+  const portalRole = portalRoleOverride || initialRole;
+  const driverMode = driverModeOverride || initialMode;
+  const setPortalRole = setPortalRoleOverride;
+  const setDriverMode = setDriverModeOverride;
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-  const [successMessage, setSuccessMessage] = useState('');
 
-  // Driver Form States
-  const [driverName, setDriverName] = useState('Akash Kumar');
-  const [driverPhone, setDriverPhone] = useState('8688234908');
-  const [driverEmail, setDriverEmail] = useState('akash.driver@transitfleet.in');
-  const [vehicleNo, setVehicleNo] = useState('GJ 08 AS 5432');
+  // Driver Form States (never prefilled with hardcoded credentials)
+  const [driverName, setDriverName] = useState('');
+  const [driverPhone, setDriverPhone] = useState('');
+  const [vehicleNo, setVehicleNo] = useState('');
   const [vehicleType, setVehicleType] = useState('Heavy Wheeler');
-  const [driverPassword, setDriverPassword] = useState('pass123');
+  const [driverPassword, setDriverPassword] = useState('');
 
-  // Admin Form States
-  const [adminUsername, setAdminUsername] = useState('admin');
-  const [adminPassword, setAdminPassword] = useState('Admin@BorderPass2026');
-
-  // Autofill Helpers
-  const handleAutofillDriver = () => {
-    setPortalRole('driver');
-    setDriverName('Akash Kumar');
-    setDriverPhone('8688234908');
-    setDriverEmail('akash.driver@transitfleet.in');
-    setVehicleNo('GJ 08 AS 5432');
-    setVehicleType('Heavy Wheeler');
-    setDriverPassword('pass123');
-    setErrorMessage('');
-  };
-
-  const handleAutofillAdmin = () => {
-    setPortalRole('admin');
-    setAdminUsername('admin');
-    setAdminPassword('Admin@BorderPass2026');
-    setErrorMessage('');
-  };
+  // Admin Form States (never prefilled with hardcoded secrets)
+  const [adminUsername, setAdminUsername] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
 
   // Submit Handler
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMessage('');
-    setSuccessMessage('');
     setLoading(true);
 
     try {
       if (portalRole === 'admin') {
         // ADMIN AUTH
-        const res = await fetch('http://localhost:5000/api/admin/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            username: adminUsername.trim(),
-            password: adminPassword.trim()
-          })
-        });
-
-        const data = await res.json();
-        if (res.ok && data.status === 'success' && data.admin) {
+        const data = await adminLogin(adminUsername.trim(), adminPassword);
+        if (data.ok && data.status === 'success' && data.admin) {
           const adminSession = {
             ...data.admin,
-            role: 'SUPER_ADMIN',
-            isAdmin: true,
-            activeVehicle: vehicleNo || 'GJ 08 AS 5432'
+            role: data.admin.role || 'SUPER_ADMIN',
+            isAdmin: true
           };
-          localStorage.setItem('adminUser', JSON.stringify(adminSession));
-          localStorage.setItem('user', JSON.stringify(adminSession));
           if (onLogin) onLogin(adminSession);
           navigate('/app/admin');
         } else {
-          // Emergency Fallback
-          if (adminUsername === 'admin' && adminPassword === 'Admin@BorderPass2026') {
-            const adminSession = {
-              username: 'admin',
-              name: 'Central RTO Director',
-              role: 'SUPER_ADMIN',
-              department: 'MoRTH Interstate Enforcement',
-              isAdmin: true,
-              activeVehicle: 'GJ 08 AS 5432'
-            };
-            localStorage.setItem('adminUser', JSON.stringify(adminSession));
-            localStorage.setItem('user', JSON.stringify(adminSession));
-            if (onLogin) onLogin(adminSession);
-            navigate('/app/admin');
-          } else {
-            setErrorMessage(data.error || 'Invalid administrator clearance credentials.');
-          }
+          setErrorMessage(data.error || 'Invalid administrator clearance credentials.');
         }
       } else {
         // DRIVER AUTH
@@ -137,10 +78,15 @@ const Auth = ({ onLogin }) => {
         }
 
         if (driverMode === 'register') {
+          if (!driverPassword || driverPassword.length < 8) {
+            setErrorMessage('Password must be at least 8 characters with letters and numbers.');
+            setLoading(false);
+            return;
+          }
           const payload = {
             name: driverName.trim(),
             phone: cleanPhone,
-            email: driverEmail.trim(),
+            email: '',
             vehicleNo: vehicleNo.trim().toUpperCase(),
             truckType: vehicleType,
             password: driverPassword
@@ -154,15 +100,17 @@ const Auth = ({ onLogin }) => {
               isAdmin: false,
               activeVehicle: vehicleNo.trim().toUpperCase()
             };
-            localStorage.removeItem('adminUser');
-            localStorage.setItem('user', JSON.stringify(userData));
-            localStorage.setItem('activeVehicle', userData.activeVehicle);
             if (onLogin) onLogin(userData);
             navigate('/app/dashboard');
           } else {
             setErrorMessage(res.error || 'Driver registration failed.');
           }
         } else {
+          if (!driverPassword) {
+            setErrorMessage('Password is required to sign in.');
+            setLoading(false);
+            return;
+          }
           const res = await apiLogin(cleanPhone, driverPassword, vehicleNo.trim().toUpperCase());
           if (res && res.status === 'success' && res.user) {
             const userData = {
@@ -171,9 +119,6 @@ const Auth = ({ onLogin }) => {
               isAdmin: false,
               activeVehicle: res.user.activeVehicle || vehicleNo.trim().toUpperCase()
             };
-            localStorage.removeItem('adminUser');
-            localStorage.setItem('user', JSON.stringify(userData));
-            localStorage.setItem('activeVehicle', userData.activeVehicle);
             if (onLogin) onLogin(userData);
             navigate('/app/dashboard');
           } else {
@@ -346,13 +291,6 @@ const Auth = ({ onLogin }) => {
               onClick={() => {
                 setDriverMode('register');
                 setErrorMessage('');
-                if (driverPhone === '8688234908') {
-                  setDriverName('');
-                  setDriverPhone('');
-                  setDriverEmail('');
-                  setVehicleNo('');
-                  setDriverPassword('');
-                }
               }}
               style={{
                 background: 'none',
@@ -538,51 +476,6 @@ const Auth = ({ onLogin }) => {
             <ArrowRight size={16} />
           </button>
         </form>
-
-        {/* Quick Autofill Buttons for Testing */}
-        <div style={{ marginTop: '20px', paddingTop: '16px', borderTop: '1px solid var(--dark-border)', display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={handleAutofillDriver}
-            style={{
-              background: 'rgba(49, 94, 251, 0.1)',
-              border: '1px solid rgba(49, 94, 251, 0.3)',
-              color: '#93C5FD',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              fontSize: '0.74rem',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontWeight: 600
-            }}
-          >
-            <Sparkles size={12} />
-            Autofill Demo Driver
-          </button>
-
-          <button
-            type="button"
-            onClick={handleAutofillAdmin}
-            style={{
-              background: 'rgba(243, 168, 71, 0.1)',
-              border: '1px solid rgba(243, 168, 71, 0.3)',
-              color: 'var(--warm-accent)',
-              padding: '6px 12px',
-              borderRadius: '6px',
-              fontSize: '0.74rem',
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '6px',
-              fontWeight: 600
-            }}
-          >
-            <Shield size={12} />
-            Autofill Super Admin
-          </button>
-        </div>
       </div>
     </div>
   );

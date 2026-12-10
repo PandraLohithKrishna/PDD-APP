@@ -1,14 +1,300 @@
-from flask import Flask, jsonify, request, send_file
+from flask import Flask, jsonify, request, send_file, g, make_response, has_request_context
 from flask_cors import CORS
+from functools import wraps
+import base64
+import hashlib
+import hmac
+import json
+import math
+import os
 import random
 import re
+import secrets
+import time
 import mysql.connector
 import datetime
+from werkzeug.security import check_password_hash, generate_password_hash
 from tax_calculator import calculate_interstate_tax, get_state_statutory_act, OFFICIAL_GOVT_TAX_RATES
 
 app = Flask(__name__)
-# Enable CORS for the React frontend
-CORS(app)
+# Enable credentialed CORS for cookie/bearer web & mobile clients
+_cors_origins_raw = os.environ.get('CORS_ORIGINS', '').strip()
+if _cors_origins_raw:
+    CORS(app, resources={r"/api/*": {"origins": [o.strip() for o in _cors_origins_raw.split(',') if o.strip()]}}, supports_credentials=True)
+else:
+    CORS(app, supports_credentials=True)
+
+ACCESS_TOKEN_TTL_SECONDS = int(os.environ.get('BORDERPASS_TOKEN_TTL_SECONDS', '1800'))
+QR_PASS_TTL_SECONDS = int(os.environ.get('BORDERPASS_QR_TTL_SECONDS', '300'))
+PAYMENT_WEBHOOK_SECRET = os.environ.get('PAYMENT_WEBHOOK_SECRET', '').strip()
+SESSION_COOKIE_NAME = 'bp_session'
+
+_WEAK_SECRET_VALUES = {
+    'secret', 'changeme', 'dev-secret', 'borderpass-secret',
+    'default', 'dev', 'password', 'admin', 'test', '123456',
+}
+
+def _is_production_env():
+    for var in ('BORDERPASS_ENV', 'APP_ENV', 'FLASK_ENV', 'ENV'):
+        if os.environ.get(var, '').strip().lower() in ('prod', 'production'):
+            return True
+    if os.environ.get('RENDER', '').strip().lower() in ('true', '1'):
+        return True
+    return False
+
+def _is_weak_secret(secret_value):
+    val = (secret_value or '').strip()
+    if len(val) < 32:
+        return True
+    if val.lower() in _WEAK_SECRET_VALUES:
+        return True
+    if len(set(val)) < 8:
+        return True
+    return False
+
+def _load_secret_key():
+    env_secret = os.environ.get('BORDERPASS_SECRET_KEY', '').strip()
+    if _is_production_env():
+        if not env_secret or _is_weak_secret(env_secret):
+            raise RuntimeError(
+                'FATAL: BORDERPASS_SECRET_KEY must be set to a strong >=32-character secret in production.'
+            )
+        return env_secret.encode('utf-8')
+    if env_secret:
+        if _is_weak_secret(env_secret):
+            raise RuntimeError(
+                'BORDERPASS_SECRET_KEY is too weak; provide at least 32 varied characters.'
+            )
+        return env_secret.encode('utf-8')
+    print(
+        'WARNING: BORDERPASS_SECRET_KEY is not set; using non-production local development signing key.',
+        flush=True,
+    )
+    return b'borderpass-local-dev-only-key-not-for-production-2026'
+
+SECRET_KEY_BYTES = _load_secret_key()
+
+def _sign_token(payload):
+    raw = json.dumps(payload, separators=(',', ':')).encode('utf-8')
+    b64_payload = base64.urlsafe_b64encode(raw).decode('ascii').rstrip('=')
+    sig = hmac.new(SECRET_KEY_BYTES, b64_payload.encode('ascii'), hashlib.sha256).hexdigest()
+    return f"{b64_payload}.{sig}"
+
+def issue_admin_token(admin_row):
+    payload = {
+        "jti": secrets.token_hex(16),
+        "id": admin_row['id'],
+        "username": admin_row['username'],
+        "name": admin_row['name'],
+        "role": (admin_row.get('role') or 'SUPER_ADMIN').upper(),
+        "exp": int(time.time()) + ACCESS_TOKEN_TTL_SECONDS
+    }
+    return _sign_token(payload)
+
+def issue_driver_token(user_id, phone, name):
+    payload = {
+        "jti": secrets.token_hex(16),
+        "user_id": int(user_id),
+        "phone": normalize_phone(phone),
+        "name": name,
+        "role": "DRIVER",
+        "exp": int(time.time()) + ACCESS_TOKEN_TTL_SECONDS
+    }
+    return _sign_token(payload)
+
+def issue_qr_pass_token(vehicle_no):
+    normalized = normalize_plate(vehicle_no)
+    jti = secrets.token_hex(16)
+    exp = int(time.time()) + QR_PASS_TTL_SECONDS
+    conn = get_db_connection()
+    if conn:
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "INSERT INTO qr_passes (jti, vehicle_no, expires_at) VALUES (%s, %s, %s)",
+                (jti, normalized, exp),
+            )
+            conn.commit()
+            cursor.close()
+        finally:
+            conn.close()
+    payload = {
+        "jti": jti,
+        "vehicle_no": normalized,
+        "role": "QR_PASS",
+        "exp": exp
+    }
+    return _sign_token(payload)
+
+def _is_token_revoked(jti):
+    if not jti:
+        return False
+    conn = get_db_connection()
+    if not conn:
+        return False
+    try:
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM revoked_tokens WHERE jti = %s LIMIT 1", (jti,))
+        hit = cursor.fetchone() is not None
+        cursor.close()
+        return hit
+    except Exception:
+        return False
+    finally:
+        conn.close()
+
+def _extract_raw_request_token():
+    if not has_request_context():
+        return ''
+    auth_header = request.headers.get('Authorization', '').strip()
+    if auth_header:
+        return auth_header
+    return request.cookies.get(SESSION_COOKIE_NAME, '').strip()
+
+def _should_use_secure_cookie():
+    if not has_request_context():
+        return _is_production_env()
+    if request.is_secure or request.headers.get('X-Forwarded-Proto', '').strip().lower() == 'https':
+        return True
+    host_only = (request.host or '').split(':')[0].lower()
+    if host_only in ('127.0.0.1', 'localhost'):
+        return False
+    return _is_production_env()
+
+def _attach_session_cookie(response, token):
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        value=token,
+        max_age=ACCESS_TOKEN_TTL_SECONDS,
+        httponly=True,
+        samesite='Lax',
+        secure=_should_use_secure_cookie(),
+        path='/',
+    )
+    return response
+
+def _clear_session_cookie(response):
+    response.delete_cookie(
+        SESSION_COOKIE_NAME,
+        path='/',
+        samesite='Lax',
+        secure=_should_use_secure_cookie(),
+    )
+    return response
+
+def verify_auth_token(token_or_header=None, allowed_roles=None):
+    raw_input = token_or_header if token_or_header else _extract_raw_request_token()
+    if not raw_input:
+        return None
+    token = str(raw_input).strip()
+    if token.startswith('Bearer '):
+        token = token[7:].strip()
+    if '.' not in token:
+        return None
+    b64_payload, sig = token.rsplit('.', 1)
+    expected_sig = hmac.new(SECRET_KEY_BYTES, b64_payload.encode('ascii'), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+    try:
+        padded = b64_payload + '=' * (-len(b64_payload) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode('utf-8'))
+        if int(payload.get('exp', 0)) < int(time.time()):
+            return None
+        role = str(payload.get('role', '')).upper()
+        if allowed_roles is not None and role not in allowed_roles:
+            return None
+        if _is_token_revoked(payload.get('jti')):
+            return None
+        return payload
+    except Exception:
+        return None
+
+def verify_admin_token(auth_header=None):
+    return verify_auth_token(auth_header, allowed_roles={'SUPER_ADMIN', 'ADMIN'})
+
+def require_admin(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        admin_claims = verify_admin_token()
+        if not admin_claims:
+            return jsonify({"error": "Administrator authentication token required, expired, or revoked."}), 401
+        g.admin_claims = admin_claims
+        return fn(*args, **kwargs)
+    return wrapper
+
+def require_authenticated(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        claims = verify_auth_token(
+            allowed_roles={'DRIVER', 'ADMIN', 'SUPER_ADMIN'}
+        )
+        if not claims:
+            return jsonify({"error": "Authentication token required, expired, or revoked."}), 401
+        g.auth_claims = claims
+        return fn(*args, **kwargs)
+    return wrapper
+
+def normalize_plate(raw_plate):
+    return re.sub(r'\s+', '', str(raw_plate or '')).upper()
+
+def _extract_target_vehicle(kwargs):
+    if 'vehicle_no' in kwargs and kwargs['vehicle_no']:
+        return kwargs['vehicle_no']
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        return data.get('vehicleNo') or data.get('scannedVehicle')
+    return request.form.get('vehicleNo') or request.args.get('vehicleNo')
+
+def require_driver_vehicle(doc_param=None):
+    def decorator(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            claims = verify_auth_token(
+                allowed_roles={'DRIVER', 'ADMIN', 'SUPER_ADMIN'}
+            )
+            if not claims:
+                return jsonify({"error": "Authentication token required, expired, or revoked."}), 401
+            g.auth_claims = claims
+
+            if claims.get('role') in ('ADMIN', 'SUPER_ADMIN'):
+                return fn(*args, **kwargs)
+
+            conn = get_db_connection()
+            if not conn:
+                return jsonify({"error": "Database connection failed"}), 500
+            try:
+                cursor = conn.cursor(dictionary=True)
+                if doc_param and doc_param in kwargs:
+                    cursor.execute("""
+                        SELECT v.id, v.user_id, v.vehicle_no
+                        FROM documents d
+                        JOIN vehicles v ON d.vehicle_id = v.id
+                        WHERE d.id = %s
+                    """, (kwargs[doc_param],))
+                    row = cursor.fetchone()
+                    if not row:
+                        return jsonify({"error": "Document not found"}), 404
+                else:
+                    target_plate = normalize_plate(_extract_target_vehicle(kwargs))
+                    if not target_plate:
+                        return jsonify({"error": "Vehicle number is required"}), 400
+                    cursor.execute("""
+                        SELECT id, user_id, vehicle_no
+                        FROM vehicles
+                        WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s
+                    """, (target_plate,))
+                    row = cursor.fetchone()
+                    if not row:
+                        return jsonify({"error": "Vehicle not found"}), 404
+
+                if int(row['user_id']) != int(claims.get('user_id', -1)):
+                    return jsonify({"error": "Forbidden: you do not own this vehicle"}), 403
+                g.authorized_vehicle = row
+            finally:
+                conn.close()
+            return fn(*args, **kwargs)
+        return wrapper
+    return decorator
 
 def normalize_phone(raw_phone):
     """Strip non-digits and normalize Indian country/trunk prefixes to 10 digits."""
@@ -23,7 +309,7 @@ def find_user_by_phone(cursor, normalized_phone):
     """Look up an existing driver by exact or normalized 10-digit mobile number."""
     cursor.execute(
         """
-        SELECT id, name, phone
+        SELECT id, name, phone, password_hash
         FROM users
         WHERE phone = %s
            OR RIGHT(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(phone, ' ', ''), '-', ''), '+', ''), '(', ''), ')', ''), 10) = %s
@@ -32,6 +318,13 @@ def find_user_by_phone(cursor, normalized_phone):
         (normalized_phone, normalized_phone)
     )
     return cursor.fetchone()
+
+def validate_password_strength(password):
+    if not isinstance(password, str) or len(password) < 8 or password.strip() != password:
+        return "Password must be at least 8 characters with no leading/trailing spaces."
+    if not re.search(r'[A-Za-z]', password) or not re.search(r'[0-9]', password):
+        return "Password must include at least one letter and one number."
+    return None
 
 INDIAN_STATES = [
     { "name": 'Andhra Pradesh', "tax": 1800 },
@@ -129,13 +422,14 @@ os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 
 def get_db_connection():
-    """Create a connection to the MySQL database."""
+    """Create a connection to the MySQL database using environment configuration."""
     try:
         conn = mysql.connector.connect(
-            host='localhost',
-            user='root',
-            password='',
-            database='borderpass_db'
+            host=os.environ.get('DB_HOST', 'localhost'),
+            port=int(os.environ.get('DB_PORT', '3306')),
+            user=os.environ.get('DB_USER', 'root'),
+            password=os.environ.get('DB_PASSWORD', ''),
+            database=os.environ.get('DB_NAME', 'borderpass_db'),
         )
         return conn
     except Exception as e:
@@ -165,13 +459,21 @@ def get_network_info():
     })
 
 @app.route('/api/vehicles', methods=['GET'])
+@require_authenticated
 def get_vehicles():
     conn = get_db_connection()
     if not conn:
         return jsonify({"error": "Database connection failed"}), 500
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT v.vehicle_no, v.type, u.name as driver_name, u.phone as driver_phone FROM vehicles v JOIN users u ON v.user_id = u.id")
+        claims = g.auth_claims
+        if claims.get('role') in ('ADMIN', 'SUPER_ADMIN'):
+            cursor.execute("SELECT v.vehicle_no, v.type, u.name as driver_name, u.phone as driver_phone FROM vehicles v JOIN users u ON v.user_id = u.id")
+        else:
+            cursor.execute(
+                "SELECT v.vehicle_no, v.type, u.name as driver_name FROM vehicles v JOIN users u ON v.user_id = u.id WHERE v.user_id = %s",
+                (claims.get('user_id'),)
+            )
         vehicles = [dict(row) for row in cursor.fetchall()]
         return jsonify({"status": "success", "vehicles": vehicles})
     except Exception as e:
@@ -180,57 +482,56 @@ def get_vehicles():
         conn.close()
 
 @app.route('/api/vehicles', methods=['POST'])
+@require_authenticated
 def register_vehicle():
     data = request.json
     if not data:
         return jsonify({"error": "No data provided"}), 400
-    
-    name = (data.get('name') or '').strip()
-    phone = normalize_phone(data.get('phone'))
-    vehicle_no = ' '.join((data.get('vehicleNo') or '').upper().split())
-    vehicle_type = data.get('type', 'Truck')
-    
-    if not name or not phone or not vehicle_no:
-        return jsonify({"error": "Driver name, phone, and vehicle number are required"}), 400
 
-    if len(phone) != 10:
-        return jsonify({"error": "Please enter a valid 10-digit mobile number"}), 400
-        
+    vehicle_no = ' '.join((data.get('vehicleNo') or '').upper().split())
+    vehicle_type = data.get('type', 'Heavy Wheeler')
+    claims = g.auth_claims
+
+    if not vehicle_no:
+        return jsonify({"error": "Vehicle number is required"}), 400
+
     conn = get_db_connection()
     if not conn:
         return jsonify({"error": "Database connection failed"}), 500
-        
+
     try:
         cursor = conn.cursor(dictionary=True)
-
-        # Reject duplicate mobile number registration
-        if find_user_by_phone(cursor, phone):
-            return jsonify({"error": "This mobile number is already registered. Please sign in instead."}), 409
-        
-        # Check if vehicle exists (ignoring spacing differences)
         cursor.execute(
             "SELECT id FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s",
             (vehicle_no.replace(' ', ''),)
         )
         if cursor.fetchone():
             return jsonify({"error": "Vehicle number already registered"}), 409
-            
-        # Insert user
-        cursor.execute("INSERT INTO users (name, phone) VALUES (%s, %s)", (name, phone))
-        user_id = cursor.lastrowid
-        
-        # Insert vehicle
+
+        if claims.get('role') in ('ADMIN', 'SUPER_ADMIN'):
+            name = (data.get('name') or '').strip()
+            phone = normalize_phone(data.get('phone'))
+            if not name or len(phone) != 10:
+                return jsonify({"error": "Driver name and valid 10-digit phone are required"}), 400
+            existing_user = find_user_by_phone(cursor, phone)
+            if existing_user:
+                user_id = existing_user['id']
+            else:
+                cursor.execute("INSERT INTO users (name, phone) VALUES (%s, %s)", (name, phone))
+                user_id = cursor.lastrowid
+        else:
+            user_id = claims.get('user_id')
+
         cursor.execute("INSERT INTO vehicles (user_id, vehicle_no, type) VALUES (%s, %s, %s)", (user_id, vehicle_no, vehicle_type))
         vehicle_id = cursor.lastrowid
-        
-        # Seed default documents for new vehicle
+
         docs = [
             (vehicle_id, 'Vehicle RC', 'invalid', 'Not Uploaded'),
             (vehicle_id, 'Insurance Policy', 'invalid', 'Not Uploaded'),
             (vehicle_id, 'National Permit', 'invalid', 'Not Uploaded')
         ]
         cursor.executemany("INSERT INTO documents (vehicle_id, doc_type, status, expiry_date) VALUES (%s, %s, %s, %s)", docs)
-        
+
         conn.commit()
         return jsonify({"status": "success", "message": "Vehicle registered successfully", "vehicleNo": vehicle_no})
     except Exception as e:
@@ -346,6 +647,7 @@ def get_rolling_six_months(ref_date=None):
     return months
 
 @app.route('/api/compliance/<vehicle_no>', methods=['GET'])
+@require_driver_vehicle()
 def get_compliance(vehicle_no):
     conn = get_db_connection()
     if not conn:
@@ -357,8 +659,8 @@ def get_compliance(vehicle_no):
             SELECT v.*, u.name as driver_name, u.phone as driver_phone, u.identity_status as driver_identity_status 
             FROM vehicles v 
             JOIN users u ON v.user_id = u.id 
-            WHERE v.vehicle_no = %s
-        """, (vehicle_no,))
+            WHERE REPLACE(UPPER(v.vehicle_no), ' ', '') = %s
+        """, (normalize_plate(vehicle_no),))
         vehicle = cursor.fetchone()
         
         if not vehicle:
@@ -412,18 +714,39 @@ def get_compliance(vehicle_no):
         
         logs = []
         for t in trips:
-            logs.append({"type": "system", "title": "Route Initialized", "time": t['created_at'].strftime('%H:%M'), "detail": f"{t['start_location']} to {t['end_location']}", "dt": t['created_at']})
+            logs.append({
+                "type": "system",
+                "title": "Route Initialized",
+                "route": f"{t['start_location']} to {t['end_location']}",
+                "checkpoint": f"{t['end_location']} Checkpost",
+                "tax": 0,
+                "status": "Logged",
+                "time": t['created_at'].strftime('%H:%M'),
+                "detail": f"{t['start_location']} to {t['end_location']}",
+                "dt": t['created_at']
+            })
         for p in payments:
-            logs.append({"type": "payment", "title": "Checkpost Clearance", "time": p['created_at'].strftime('%H:%M'), "detail": f"₹{int(p['amount']):,} - {p['description']}", "dt": p['created_at']})
+            logs.append({
+                "type": "payment",
+                "title": "Checkpost Clearance",
+                "route": p['description'],
+                "checkpoint": p['description'],
+                "tax": int(p['amount']),
+                "status": "Cleared",
+                "time": p['created_at'].strftime('%H:%M'),
+                "detail": f"₹{int(p['amount']):,} - {p['description']}",
+                "dt": p['created_at']
+            })
             
         logs.sort(key=lambda x: x['dt'], reverse=True)
         transit_logs = logs[:4]
 
+        upcoming_border = trips[0]['end_location'] if trips else ("No Active Trip" if overall_status == 'valid' else "Pending Docs")
         stats = {
             "states_crossed": len(trips) if trips else 0,
             "taxes_paid": f"₹{int(total_taxes_paid):,}",
-            "upcoming_border": "Maharashtra" if overall_status == 'valid' else "Pending Docs",
-            "distance_to_border": "45km" if overall_status == 'valid' else "---",
+            "upcoming_border": upcoming_border,
+            "distance_to_border": None,
             "history": months,
             "transit_logs": transit_logs
         }
@@ -432,10 +755,13 @@ def get_compliance(vehicle_no):
             "status": "success",
             "source": "database",
             "vehicle": vehicle['vehicle_no'],
+            "type": vehicle.get('type') or 'Heavy Wheeler',
             "driver_name": vehicle['driver_name'],
             "driver_phone": vehicle['driver_phone'],
             "driver_identity_status": vehicle['driver_identity_status'],
             "compliance_status": overall_status,
+            "pass_token": issue_qr_pass_token(vehicle['vehicle_no']),
+            "qr_ttl_seconds": QR_PASS_TTL_SECONDS,
             "stats": stats
         })
         
@@ -444,8 +770,116 @@ def get_compliance(vehicle_no):
     finally:
         conn.close()
 
+@app.route('/api/qr/issue/<vehicle_no>', methods=['POST'])
+@require_driver_vehicle()
+def issue_qr_pass(vehicle_no):
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
+    try:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT vehicle_no FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s",
+            (normalize_plate(vehicle_no),),
+        )
+        vehicle = cursor.fetchone()
+        if not vehicle:
+            return jsonify({"error": "Vehicle not found"}), 404
+        token = issue_qr_pass_token(vehicle['vehicle_no'])
+        return jsonify({
+            "status": "success",
+            "vehicle": vehicle['vehicle_no'],
+            "pass_token": token,
+            "expires_in": QR_PASS_TTL_SECONDS,
+            "single_use": True,
+        })
+    finally:
+        conn.close()
+
+@app.route('/api/checkpost/verify/<vehicle_no>', methods=['GET'])
+def verify_checkpost_pass(vehicle_no):
+    # Allows either an authenticated ADMIN session or a valid single-use QR_PASS token scoped to this vehicle.
+    target_plate = normalize_plate(vehicle_no)
+    raw_pass = (request.args.get('token') or request.headers.get('X-Pass-Token', '')).strip()
+    admin_claims = verify_admin_token()
+    qr_claims = None
+    if raw_pass:
+        qr_claims = verify_auth_token(raw_pass, allowed_roles={'QR_PASS'})
+        if not qr_claims:
+            return jsonify({"error": "Invalid or expired QR pass token"}), 401
+        if normalize_plate(qr_claims.get('vehicle_no')) != target_plate:
+            return jsonify({"error": "Forbidden: QR pass is scoped to a different vehicle"}), 403
+    elif not admin_claims:
+        return jsonify({"error": "Valid administrator session or single-use QR pass token required"}), 401
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
+    try:
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+        if qr_claims is not None:
+            verifier = admin_claims.get('username') if admin_claims else 'checkpost_qr'
+            cursor.execute(
+                """
+                UPDATE qr_passes
+                SET used_at = NOW(), verified_by = %s
+                WHERE jti = %s AND vehicle_no = %s AND used_at IS NULL AND expires_at >= %s
+                """,
+                (verifier, qr_claims.get('jti'), target_plate, int(time.time())),
+            )
+            if cursor.rowcount != 1:
+                conn.rollback()
+                return jsonify({"error": "QR pass has already been used or expired (replay rejected)"}), 409
+
+        cursor.execute("""
+            SELECT v.id, v.vehicle_no, v.type, u.name as driver_name
+            FROM vehicles v
+            JOIN users u ON v.user_id = u.id
+            WHERE REPLACE(UPPER(v.vehicle_no), ' ', '') = %s
+        """, (target_plate,))
+        vehicle = cursor.fetchone()
+        if not vehicle:
+            conn.rollback()
+            return jsonify({"error": "Vehicle not found"}), 404
+
+        cursor.execute("""
+            SELECT doc_type as name, status, expiry_date as expiry, COALESCE(admin_status, 'approved') as admin_status
+            FROM documents WHERE vehicle_id = %s
+        """, (vehicle['id'],))
+        documents = [dict(row) for row in cursor.fetchall()]
+        overall_status = 'valid'
+        for doc in documents:
+            if doc.get('expiry'):
+                doc['status'] = determine_document_status(doc['expiry'])
+            doc['type'] = doc['name']
+            if doc['status'] in ('invalid', 'expired') or doc.get('admin_status') != 'approved':
+                overall_status = 'invalid'
+            elif doc['status'] == 'expiring' and overall_status == 'valid':
+                overall_status = 'expiring'
+
+        conn.commit()
+        signal = 'GREEN' if overall_status == 'valid' else ('YELLOW' if overall_status == 'expiring' else 'RED')
+        # Minimum checkpost response: never exposes phone numbers or document files.
+        return jsonify({
+            "status": "success",
+            "vehicle": vehicle['vehicle_no'],
+            "type": vehicle.get('type') or 'Heavy Wheeler',
+            "driver_name": vehicle['driver_name'],
+            "compliance_status": overall_status,
+            "signal": signal,
+            "single_use_consumed": qr_claims is not None,
+            "documents": documents
+        })
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        conn.close()
+
 @app.route('/api/documents/<vehicle_no>', methods=['GET'])
 @app.route('/api/wallet/<vehicle_no>', methods=['GET'])
+@require_driver_vehicle()
 def get_wallet(vehicle_no):
     conn = get_db_connection()
     if not conn:
@@ -453,13 +887,19 @@ def get_wallet(vehicle_no):
         
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute("SELECT id FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
         vehicle = cursor.fetchone()
         
         if not vehicle:
             return jsonify({"error": "Vehicle not found"}), 404
             
-        cursor.execute("SELECT id, doc_type as name, from_date, status, expiry_date as expiry, file_path FROM documents WHERE vehicle_id = %s", (vehicle['id'],))
+        cursor.execute("""
+            SELECT id, doc_type as name, from_date, status, expiry_date as expiry, file_path,
+                   COALESCE(admin_status, 'approved') as admin_status,
+                   rejection_reason, document_number
+            FROM documents
+            WHERE vehicle_id = %s
+        """, (vehicle['id'],))
         documents = [dict(row) for row in cursor.fetchall()]
         
         for doc in documents:
@@ -479,6 +919,7 @@ def get_wallet(vehicle_no):
         conn.close()
 
 @app.route('/api/documents/file/<int:doc_id>', methods=['GET'])
+@require_driver_vehicle(doc_param='doc_id')
 def get_document_file(doc_id):
     conn = get_db_connection()
     if not conn:
@@ -504,6 +945,7 @@ def get_document_file(doc_id):
         conn.close()
 
 @app.route('/api/documents/extract-dates', methods=['POST'])
+@require_authenticated
 def extract_dates_route():
     file = request.files.get('file')
     if not file or file.filename == '':
@@ -532,32 +974,16 @@ def extract_dates_route():
                 pass
 
 @app.route('/api/documents/upload', methods=['POST'])
+@require_driver_vehicle()
 def upload_document():
     vehicle_no = request.form.get('vehicleNo')
     doc_type = request.form.get('docType')
     expiry_date = request.form.get('expiryDate')
     from_date = request.form.get('fromDate')
+    doc_number = request.form.get('documentNumber')
     
     if not vehicle_no or not doc_type:
         return jsonify({"error": "Vehicle number and document type are required"}), 400
-        
-    file = request.files.get('file')
-    file_path = None
-    if file and file.filename != '':
-        filename = secure_filename(f"{vehicle_no}_{doc_type}_{file.filename}")
-        file_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
-        file.save(file_path)
-        
-        # If expiry date or from date wasn't supplied, automatically extract them from the file!
-        if not expiry_date or not from_date:
-            ext_from, ext_to = extract_dates_from_file(file_path)
-            if not from_date and ext_from:
-                from_date = ext_from
-            if not expiry_date and ext_to:
-                expiry_date = ext_to
-                
-    if not expiry_date:
-        return jsonify({"error": "Expiry date could not be detected from document. Please specify an expiry date."}), 400
         
     conn = get_db_connection()
     if not conn:
@@ -565,11 +991,29 @@ def upload_document():
         
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute("SELECT id, vehicle_no FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
         vehicle = cursor.fetchone()
         
         if not vehicle:
             return jsonify({"error": "Vehicle not found"}), 404
+
+        file = request.files.get('file')
+        file_path = None
+        if file and file.filename != '':
+            filename = secure_filename(f"{vehicle['vehicle_no']}_{doc_type}_{file.filename}")
+            file_path = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+            file.save(file_path)
+
+            # If expiry date or from date wasn't supplied, automatically extract them from the file!
+            if not expiry_date or not from_date:
+                ext_from, ext_to = extract_dates_from_file(file_path)
+                if not from_date and ext_from:
+                    from_date = ext_from
+                if not expiry_date and ext_to:
+                    expiry_date = ext_to
+
+        if not expiry_date:
+            return jsonify({"error": "Expiry date could not be detected from document. Please specify an expiry date."}), 400
             
         # Determine status based on actual expiry date comparison
         status = determine_document_status(expiry_date)
@@ -580,23 +1024,31 @@ def upload_document():
         if existing_doc:
             saved_file_path = file_path if file_path else existing_doc.get('file_path')
             cursor.execute("""
-                UPDATE documents 
-                SET from_date = %s, status = %s, expiry_date = %s, file_path = %s 
+                UPDATE documents
+                SET from_date = %s, status = %s, expiry_date = %s, file_path = %s,
+                    admin_status = 'pending', rejection_reason = NULL,
+                    document_number = COALESCE(%s, document_number)
                 WHERE id = %s
-            """, (from_date, status, expiry_date, saved_file_path, existing_doc['id']))
+            """, (from_date, status, expiry_date, saved_file_path, doc_number, existing_doc['id']))
+            doc_id = existing_doc['id']
         else:
+            saved_file_path = file_path
             cursor.execute("""
-                INSERT INTO documents (vehicle_id, doc_type, from_date, status, expiry_date, file_path) 
-                VALUES (%s, %s, %s, %s, %s, %s)
-            """, (vehicle['id'], doc_type, from_date, status, expiry_date, file_path))
-            
+                INSERT INTO documents (vehicle_id, doc_type, from_date, status, expiry_date, file_path, admin_status, document_number)
+                VALUES (%s, %s, %s, %s, %s, %s, 'pending', %s)
+            """, (vehicle['id'], doc_type, from_date, status, expiry_date, file_path, doc_number))
+            doc_id = cursor.lastrowid
+
         conn.commit()
         return jsonify({
-            "status": "success", 
+            "status": "success",
+            "id": doc_id,
             "message": f"{doc_type} updated successfully",
             "fromDate": from_date,
             "expiryDate": expiry_date,
-            "documentStatus": status
+            "documentStatus": status,
+            "adminStatus": "pending",
+            "filePath": saved_file_path
         })
     except Exception as e:
         conn.rollback()
@@ -606,7 +1058,7 @@ def upload_document():
 
 @app.route('/api/route/analyze', methods=['POST'])
 def analyze_route():
-    data = request.json
+    data = request.json or {}
     start = data.get('start')
     destination = data.get('destination')
     vehicle_no = data.get('vehicleNo')
@@ -616,14 +1068,26 @@ def analyze_route():
         
     truck_type = data.get('truckType') or data.get('vehicleType') or 'Heavy Wheeler'
     if vehicle_no:
+        claims = verify_auth_token(
+            allowed_roles={'DRIVER', 'ADMIN', 'SUPER_ADMIN'}
+        )
+        if not claims:
+            return jsonify({"error": "Authentication token required when analyzing a registered vehicle"}), 401
         conn = get_db_connection()
         if conn:
-            cursor = conn.cursor(dictionary=True)
-            cursor.execute("SELECT type FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
-            v = cursor.fetchone()
-            if v:
-                truck_type = v['type']
-            conn.close()
+            try:
+                cursor = conn.cursor(dictionary=True)
+                cursor.execute(
+                    "SELECT user_id, type FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s",
+                    (normalize_plate(vehicle_no),)
+                )
+                v = cursor.fetchone()
+                if v:
+                    if claims.get('role') not in ('ADMIN', 'SUPER_ADMIN') and int(v['user_id']) != int(claims.get('user_id', -1)):
+                        return jsonify({"error": "Forbidden: you do not own this vehicle"}), 403
+                    truck_type = v['type']
+            finally:
+                conn.close()
         
     start_state = next((s for s in INDIAN_STATES if s['name'] == start), None)
     dest_state = next((s for s in INDIAN_STATES if s['name'] == destination), None)
@@ -689,12 +1153,17 @@ def signup():
     phone = normalize_phone(data.get('phone'))
     vehicle_no = ' '.join((data.get('vehicleNo') or '').upper().split())
     truck_type = data.get('truckType', 'Heavy Wheeler')
+    password = data.get('password') or ''
 
-    if not all([name, phone, vehicle_no]):
-        return jsonify({"error": "Name, phone, and vehicle number are required"}), 400
+    if not all([name, phone, vehicle_no, password]):
+        return jsonify({"error": "Name, phone, password, and vehicle number are required"}), 400
 
     if len(phone) != 10:
         return jsonify({"error": "Please enter a valid 10-digit mobile number"}), 400
+
+    pw_err = validate_password_strength(password)
+    if pw_err:
+        return jsonify({"error": pw_err}), 400
 
     conn = get_db_connection()
     if not conn:
@@ -714,8 +1183,12 @@ def signup():
         if cursor.fetchone():
             return jsonify({"error": "This vehicle registration number is already registered."}), 409
 
-        # Insert new user
-        cursor.execute("INSERT INTO users (name, phone) VALUES (%s, %s)", (name, phone))
+        pw_hash = generate_password_hash(password, method='pbkdf2:sha256:600000')
+        # Insert new user with salted PBKDF2 password hash
+        cursor.execute(
+            "INSERT INTO users (name, phone, password_hash) VALUES (%s, %s, %s)",
+            (name, phone, pw_hash)
+        )
         user_id = cursor.lastrowid
 
         # Insert vehicle
@@ -731,10 +1204,13 @@ def signup():
         cursor.executemany("INSERT INTO documents (vehicle_id, doc_type, status, expiry_date) VALUES (%s, %s, %s, %s)", docs)
 
         conn.commit()
-        return jsonify({
+        token = issue_driver_token(user_id, phone, name)
+        resp = make_response(jsonify({
             "status": "success",
-            "user": {"name": name, "phone": phone, "activeVehicle": vehicle_no}
-        })
+            "token": token,
+            "user": {"id": user_id, "name": name, "activeVehicle": vehicle_no, "role": "driver"}
+        }))
+        return _attach_session_cookie(resp, token)
     except mysql.connector.IntegrityError:
         if conn:
             conn.rollback()
@@ -751,10 +1227,13 @@ def signup():
 def login():
     data = request.json or {}
     phone = normalize_phone(data.get('phone'))
+    password = data.get('password') or ''
     vehicle_no = ' '.join((data.get('vehicleNo') or '').upper().split())
 
     if len(phone) != 10:
         return jsonify({"error": "Please enter a valid 10-digit mobile number"}), 400
+    if not password:
+        return jsonify({"error": "Password is required to sign in"}), 400
 
     conn = get_db_connection()
     if not conn:
@@ -765,7 +1244,16 @@ def login():
         user = find_user_by_phone(cursor, phone)
 
         if not user:
-            return jsonify({"error": "No driver account found for this mobile number"}), 404
+            return jsonify({"error": "Invalid mobile number or password"}), 401
+
+        stored_hash = user.get('password_hash') or ''
+        if not stored_hash:
+            return jsonify({
+                "error": "Account password enrollment required. Phone-only login is disabled and no SMS/OTP reset provider is configured; contact your fleet or RTO administrator to enroll a password."
+            }), 403
+
+        if not check_password_hash(stored_hash, password):
+            return jsonify({"error": "Invalid mobile number or password"}), 401
 
         # Find vehicles strictly owned by this user
         cursor.execute("SELECT vehicle_no FROM vehicles WHERE user_id = %s", (user['id'],))
@@ -780,26 +1268,152 @@ def login():
         else:
             active_v = vehicles[0]['vehicle_no'] if vehicles else "NO_VEHICLE"
 
-        return jsonify({
+        token = issue_driver_token(user['id'], user['phone'], user['name'])
+        resp = make_response(jsonify({
             "status": "success",
+            "token": token,
             "user": {
+                "id": user['id'],
                 "name": user['name'],
-                "phone": user['phone'],
-                "activeVehicle": active_v
+                "activeVehicle": active_v,
+                "role": "driver"
             }
-        })
+        }))
+        return _attach_session_cookie(resp, token)
     except Exception as e:
         return jsonify({"error": str(e)}), 500
     finally:
         if conn:
             conn.close()
 
+@app.route('/api/auth/reset-password', methods=['POST'])
+def request_password_reset():
+    return jsonify({
+        "error": "Automated password reset is unavailable because no verified SMS/OTP or email provider is configured. Contact your fleet or RTO administrator for verified password enrollment."
+    }), 501
+
+@app.route('/api/auth/logout', methods=['POST'])
+def logout():
+    claims = verify_auth_token(allowed_roles={'DRIVER', 'ADMIN', 'SUPER_ADMIN'})
+    if claims and claims.get('jti'):
+        conn = get_db_connection()
+        if conn:
+            try:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "INSERT IGNORE INTO revoked_tokens (jti, expires_at) VALUES (%s, %s)",
+                    (claims['jti'], int(claims.get('exp', int(time.time())))),
+                )
+                conn.commit()
+                cursor.close()
+            finally:
+                conn.close()
+    resp = make_response(jsonify({"status": "success", "message": "Signed out and session token revoked."}))
+    return _clear_session_cookie(resp)
+
+@app.route('/api/auth/me', methods=['GET'])
+@require_authenticated
+def get_current_session():
+    claims = g.auth_claims
+    role = str(claims.get('role', '')).upper()
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
+    try:
+        cursor = conn.cursor(dictionary=True)
+        if role in ('ADMIN', 'SUPER_ADMIN'):
+            cursor.execute(
+                "SELECT id, username, name, role, department FROM admins WHERE id = %s",
+                (claims.get('id'),),
+            )
+            admin = cursor.fetchone()
+            if not admin:
+                return jsonify({"error": "Admin account not found"}), 401
+            return jsonify({
+                "status": "success",
+                "authenticated": True,
+                "session": {
+                    "id": admin['id'],
+                    "username": admin['username'],
+                    "name": admin['name'],
+                    "role": admin['role'],
+                    "department": admin['department'],
+                    "isAdmin": True,
+                }
+            })
+
+        cursor.execute("SELECT id, name FROM users WHERE id = %s", (claims.get('user_id'),))
+        user = cursor.fetchone()
+        if not user:
+            return jsonify({"error": "Driver account not found"}), 401
+        cursor.execute("SELECT vehicle_no FROM vehicles WHERE user_id = %s ORDER BY id ASC", (user['id'],))
+        vehicles = [r['vehicle_no'] for r in cursor.fetchall()]
+        return jsonify({
+            "status": "success",
+            "authenticated": True,
+            "session": {
+                "id": user['id'],
+                "name": user['name'],
+                "role": "driver",
+                "isAdmin": False,
+                "activeVehicle": vehicles[0] if vehicles else "NO_VEHICLE",
+                "vehicles": vehicles,
+            }
+        })
+    finally:
+        conn.close()
+
+@app.route('/api/admin/drivers/<int:user_id>/enroll-password', methods=['POST'])
+@require_admin
+def admin_enroll_driver_password(user_id):
+    data = request.json or {}
+    new_pw = data.get('password') or ''
+    pw_err = validate_password_strength(new_pw)
+    if pw_err:
+        return jsonify({"error": pw_err}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
+    try:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT id, name FROM users WHERE id = %s", (user_id,))
+        driver = cursor.fetchone()
+        if not driver:
+            return jsonify({"error": "Driver account not found"}), 404
+        pw_hash = generate_password_hash(new_pw, method='pbkdf2:sha256:600000')
+        cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (pw_hash, user_id))
+        cursor.execute(
+            """
+            INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, details)
+            VALUES (%s, %s, 'DRIVER_PASSWORD_ENROLL', 'user', %s, 'Enrolled driver password')
+            """,
+            (g.admin_claims.get('id'), g.admin_claims.get('name'), str(user_id)),
+        )
+        conn.commit()
+        return jsonify({"status": "success", "message": "Driver password enrolled successfully."})
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        conn.close()
+
+def _parse_positive_finite_amount(raw_amount):
+    try:
+        amount = float(raw_amount)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(amount) or amount <= 0:
+        return None
+    return round(amount, 2)
+
 @app.route('/api/wallet/balance/<vehicle_no>', methods=['GET'])
+@require_driver_vehicle()
 def get_wallet_balance(vehicle_no):
     conn = get_db_connection()
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, wallet_balance FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute("SELECT id, wallet_balance FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
         vehicle = cursor.fetchone()
         if not vehicle:
             return jsonify({"error": "Vehicle not found"}), 404
@@ -810,35 +1424,209 @@ def get_wallet_balance(vehicle_no):
         return jsonify({
             "status": "success",
             "balance": float(vehicle['wallet_balance']),
-            "transactions": transactions
+            "transactions": transactions,
+            "paymentProviderConfigured": bool(PAYMENT_WEBHOOK_SECRET),
+            "ledgerMode": "live_gateway" if PAYMENT_WEBHOOK_SECRET else "demo_ledger",
         })
     except Exception as e:
         return jsonify({"error": str(e)}), 500
     finally:
         conn.close()
 
-@app.route('/api/wallet/topup', methods=['POST'])
-def topup_wallet():
-    data = request.json
-    vehicle_no = data.get('vehicleNo')
-    amount = data.get('amount')
-    
-    if not vehicle_no or not amount:
-        return jsonify({"error": "Missing parameters"}), 400
-        
+def _execute_demo_ledger_credit(vehicle_no, raw_amount, raw_idem_key):
+    amount = _parse_positive_finite_amount(raw_amount)
+    if amount is None:
+        return jsonify({"error": "Amount must be a finite number greater than zero"}), 400
+
+    idem_key = (str(raw_idem_key or '').strip()[:128]) or None
     conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
+    try:
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, wallet_balance FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s FOR UPDATE",
+            (normalize_plate(vehicle_no),),
+        )
+        vehicle = cursor.fetchone()
+        if not vehicle:
+            conn.rollback()
+            return jsonify({"error": "Vehicle not found"}), 404
+
+        vid = vehicle['id']
+        if idem_key:
+            cursor.execute(
+                "SELECT id FROM transactions WHERE vehicle_id = %s AND idempotency_key = %s",
+                (vid, idem_key),
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return jsonify({
+                    "status": "success",
+                    "duplicate": True,
+                    "mode": "demo_ledger",
+                    "message": "Duplicate demo credit ignored (idempotent).",
+                    "newBalance": float(vehicle['wallet_balance']),
+                })
+
+        cursor.execute("UPDATE vehicles SET wallet_balance = wallet_balance + %s WHERE id = %s", (amount, vid))
+        cursor.execute(
+            "INSERT INTO transactions (vehicle_id, amount, type, description, idempotency_key) VALUES (%s, %s, 'credit', 'Demo Ledger Credit (Simulated)', %s)",
+            (vid, amount, idem_key),
+        )
+        cursor.execute("SELECT wallet_balance FROM vehicles WHERE id = %s", (vid,))
+        new_balance = float(cursor.fetchone()['wallet_balance'])
+        conn.commit()
+        return jsonify({
+            "status": "success",
+            "mode": "demo_ledger",
+            "message": "Demo ledger credit recorded (no real money processed).",
+            "newBalance": new_balance,
+        })
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        conn.close()
+
+@app.route('/api/wallet/demo-credit', methods=['POST'])
+@app.route('/api/wallet/topup', methods=['POST'])
+@require_driver_vehicle()
+def topup_wallet():
+    data = request.json or {}
+    vehicle_no = data.get('vehicleNo')
+    raw_amount = data.get('amount')
+
+    if not vehicle_no or raw_amount is None:
+        return jsonify({"error": "Vehicle number and amount are required"}), 400
+
+    if PAYMENT_WEBHOOK_SECRET:
+        return jsonify({
+            "error": "Direct top-up is disabled when a live payment gateway is configured. Create a payment order and wait for signed webhook confirmation."
+        }), 403
+
+    return _execute_demo_ledger_credit(vehicle_no, raw_amount, data.get('idempotencyKey'))
+
+@app.route('/api/wallet/orders', methods=['POST'])
+@require_driver_vehicle()
+def create_payment_order():
+    if not PAYMENT_WEBHOOK_SECRET:
+        return jsonify({
+            "error": "Live payment gateway is not configured (PAYMENT_WEBHOOK_SECRET unset). Demo/test ledger only."
+        }), 501
+
+    data = request.json or {}
+    vehicle_no = data.get('vehicleNo')
+    amount = _parse_positive_finite_amount(data.get('amount'))
+    if not vehicle_no or amount is None:
+        return jsonify({"error": "Valid vehicle number and positive amount are required"}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute(
+            "SELECT id FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s",
+            (normalize_plate(vehicle_no),),
+        )
         vehicle = cursor.fetchone()
         if not vehicle:
             return jsonify({"error": "Vehicle not found"}), 404
-            
-        vid = vehicle['id']
-        cursor.execute("UPDATE vehicles SET wallet_balance = wallet_balance + %s WHERE id = %s", (amount, vid))
-        cursor.execute("INSERT INTO transactions (vehicle_id, amount, type, description) VALUES (%s, %s, 'credit', 'Wallet Top-up')", (vid, amount))
+        order_id = f"ord_{secrets.token_hex(12)}"
+        cursor.execute(
+            "INSERT INTO payment_orders (order_id, vehicle_id, amount, status) VALUES (%s, %s, %s, 'created')",
+            (order_id, vehicle['id'], amount),
+        )
         conn.commit()
-        return jsonify({"status": "success", "message": "Funds added successfully"})
+        return jsonify({
+            "status": "success",
+            "orderId": order_id,
+            "amount": amount,
+            "orderStatus": "created",
+        })
+    except Exception as e:
+        conn.rollback()
+        return jsonify({"error": str(e)}), 500
+    finally:
+        conn.close()
+
+@app.route('/api/wallet/webhook', methods=['POST'])
+def payment_webhook():
+    if not PAYMENT_WEBHOOK_SECRET:
+        return jsonify({"error": "Payment webhook secret is not configured"}), 501
+
+    raw_body = request.get_data() or b''
+    sig_header = request.headers.get('X-Payment-Signature', '').strip()
+    expected_sig = hmac.new(PAYMENT_WEBHOOK_SECRET.encode('utf-8'), raw_body, hashlib.sha256).hexdigest()
+    if not sig_header or not hmac.compare_digest(sig_header, expected_sig):
+        return jsonify({"error": "Invalid payment webhook signature"}), 401
+
+    try:
+        payload = json.loads(raw_body.decode('utf-8'))
+    except Exception:
+        return jsonify({"error": "Invalid webhook JSON payload"}), 400
+
+    order_id = (payload.get('orderId') or '').strip()
+    payment_id = (payload.get('paymentId') or '').strip()
+    pay_status = (payload.get('status') or '').strip().lower()
+    amount = _parse_positive_finite_amount(payload.get('amount'))
+
+    if not order_id or not payment_id:
+        return jsonify({"error": "orderId and paymentId are required"}), 400
+
+    conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
+    try:
+        conn.start_transaction()
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT id, vehicle_id, amount, status FROM payment_orders WHERE order_id = %s FOR UPDATE",
+            (order_id,),
+        )
+        order = cursor.fetchone()
+        if not order:
+            conn.rollback()
+            return jsonify({"error": "Payment order not found"}), 404
+
+        if order['status'] == 'paid':
+            conn.rollback()
+            return jsonify({"status": "success", "duplicate": True, "message": "Callback already processed."})
+
+        if pay_status != 'paid':
+            cursor.execute("UPDATE payment_orders SET status = 'failed', payment_id = %s WHERE id = %s", (payment_id, order['id']))
+            conn.commit()
+            return jsonify({"status": "error", "error": "Payment did not succeed; balance not credited."}), 400
+
+        if amount is None or abs(float(order['amount']) - amount) > 0.01:
+            conn.rollback()
+            return jsonify({"error": "Payment amount mismatch"}), 400
+
+        vid = order['vehicle_id']
+        cursor.execute(
+            "SELECT id FROM vehicles WHERE id = %s FOR UPDATE",
+            (vid,),
+        )
+        cursor.fetchone()
+
+        cursor.execute(
+            "SELECT id FROM transactions WHERE vehicle_id = %s AND idempotency_key = %s",
+            (vid, payment_id),
+        )
+        if cursor.fetchone():
+            conn.rollback()
+            return jsonify({"status": "success", "duplicate": True, "message": "Duplicate payment callback ignored."})
+
+        cursor.execute("UPDATE payment_orders SET status = 'paid', payment_id = %s WHERE id = %s", (payment_id, order['id']))
+        cursor.execute("UPDATE vehicles SET wallet_balance = wallet_balance + %s WHERE id = %s", (amount, vid))
+        cursor.execute(
+            "INSERT INTO transactions (vehicle_id, amount, type, description, idempotency_key) VALUES (%s, %s, 'credit', %s, %s)",
+            (vid, amount, f"Verified Payment {order_id}", payment_id),
+        )
+        conn.commit()
+        return jsonify({"status": "success", "message": "Verified payment credited."})
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
@@ -846,35 +1634,73 @@ def topup_wallet():
         conn.close()
 
 @app.route('/api/toll/deduct', methods=['POST'])
+@require_driver_vehicle()
 def deduct_toll():
-    data = request.json
+    data = request.json or {}
     vehicle_no = data.get('vehicleNo')
-    amount = data.get('amount')
+    raw_amount = data.get('amount')
     location = data.get('location', 'Highway Toll Plaza')
-    
+    idem_key = (str(data.get('idempotencyKey') or '').strip()[:128]) or None
+
+    if not vehicle_no or raw_amount is None:
+        return jsonify({"error": "Vehicle number and amount are required"}), 400
+
+    amount = _parse_positive_finite_amount(raw_amount)
+    if amount is None:
+        return jsonify({"error": "Toll amount must be a finite number greater than zero"}), 400
+
     conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
     try:
+        conn.start_transaction()
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, wallet_balance FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute(
+            "SELECT id, wallet_balance FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s FOR UPDATE",
+            (normalize_plate(vehicle_no),),
+        )
         vehicle = cursor.fetchone()
         if not vehicle:
+            conn.rollback()
             return jsonify({"error": "Vehicle not found"}), 404
-            
-        if vehicle['wallet_balance'] < float(amount):
-            return jsonify({"status": "error", "message": "Insufficient balance. Toll deduction failed."}), 400
-            
+
         vid = vehicle['id']
-        cursor.execute("UPDATE vehicles SET wallet_balance = wallet_balance - %s WHERE id = %s", (amount, vid))
-        cursor.execute("INSERT INTO transactions (vehicle_id, amount, type, description) VALUES (%s, %s, 'debit', %s)", (vid, amount, f'Toll Deduction at {location}'))
-        
-        # Also log this into the transit log if we want, or just rely on transactions
-        conn.commit()
-        
-        # Return new balance
+        if idem_key:
+            cursor.execute(
+                "SELECT id FROM transactions WHERE vehicle_id = %s AND idempotency_key = %s",
+                (vid, idem_key),
+            )
+            if cursor.fetchone():
+                conn.rollback()
+                return jsonify({
+                    "status": "success",
+                    "duplicate": True,
+                    "message": "Duplicate toll deduction ignored (idempotent).",
+                    "newBalance": float(vehicle['wallet_balance']),
+                })
+
+        # Atomic conditional balance deduction guards against race-condition overdrafts.
+        cursor.execute(
+            "UPDATE vehicles SET wallet_balance = wallet_balance - %s WHERE id = %s AND wallet_balance >= %s",
+            (amount, vid, amount),
+        )
+        if cursor.rowcount != 1:
+            conn.rollback()
+            return jsonify({"status": "error", "message": "Insufficient balance. Ledger deduction failed."}), 400
+
+        cursor.execute(
+            "INSERT INTO transactions (vehicle_id, amount, type, description, idempotency_key) VALUES (%s, %s, 'debit', %s, %s)",
+            (vid, amount, f'Demo Checkpost Deduction at {location}', idem_key),
+        )
         cursor.execute("SELECT wallet_balance FROM vehicles WHERE id = %s", (vid,))
-        new_balance = cursor.fetchone()['wallet_balance']
-        
-        return jsonify({"status": "success", "message": "Toll deducted successfully", "newBalance": float(new_balance)})
+        new_balance = float(cursor.fetchone()['wallet_balance'])
+        conn.commit()
+        return jsonify({
+            "status": "success",
+            "mode": "demo_ledger" if not PAYMENT_WEBHOOK_SECRET else "live_gateway",
+            "message": "Ledger deduction completed.",
+            "newBalance": new_balance,
+        })
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
@@ -883,8 +1709,9 @@ def deduct_toll():
 
 
 @app.route('/api/trips/start', methods=['POST'])
+@require_driver_vehicle()
 def start_trip():
-    data = request.json
+    data = request.json or {}
     vehicle_no = data.get('vehicleNo')
     start_loc = data.get('start')
     end_loc = data.get('destination')
@@ -895,7 +1722,7 @@ def start_trip():
         
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, type FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute("SELECT id, type FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
         vehicle = cursor.fetchone()
         if not vehicle:
             return jsonify({"error": "Vehicle not found"}), 404
@@ -919,10 +1746,13 @@ def start_trip():
         conn.close()
 
 @app.route('/api/driver/verify-face', methods=['POST'])
+@require_driver_vehicle()
 def verify_driver_face():
     data = request.json or {}
     scanned_vehicle = (data.get('scannedVehicle') or '').strip().upper()
     current_person = (data.get('scannedPerson') or '').strip().lower()
+    if not current_person:
+        return jsonify({"status": "error", "message": "scannedPerson is required"}), 400
     
     conn = get_db_connection()
     if not conn:
@@ -935,8 +1765,8 @@ def verify_driver_face():
             SELECT v.vehicle_no, u.id as user_id, u.name as driver_name, u.phone as driver_phone
             FROM vehicles v
             JOIN users u ON v.user_id = u.id
-            WHERE v.vehicle_no = %s
-        """, (scanned_vehicle,))
+            WHERE REPLACE(UPPER(v.vehicle_no), ' ', '') = %s
+        """, (normalize_plate(scanned_vehicle),))
         vehicle_info = cursor.fetchone()
         
         if not vehicle_info:
@@ -944,40 +1774,41 @@ def verify_driver_face():
             
         registered_driver_name = vehicle_info['driver_name'].strip()
         
-        # 2. Find which vehicle the scanning person's face is registered to
-        if not current_person:
-            current_person = 'akash'
-            
+        # 2. Check driver assignment record strictly (simulated DB check, not camera biometrics)
         cursor.execute("""
             SELECT v.vehicle_no, u.name as driver_name, u.phone as driver_phone
             FROM vehicles v
             JOIN users u ON v.user_id = u.id
-            WHERE LOWER(TRIM(u.name)) = %s OR LOWER(TRIM(u.name)) LIKE %s OR u.phone = %s
-        """, (current_person, f"%{current_person}%", current_person))
+            WHERE LOWER(TRIM(u.name)) = %s OR u.phone = %s
+        """, (current_person, current_person))
         person_info = cursor.fetchone()
         
-        # If person is registered to another vehicle in the database:
         if person_info:
             bound_vehicle = person_info['vehicle_no'].strip().upper()
             bound_driver = person_info['driver_name'].strip()
-            
-            # If the face belongs to a different vehicle's registered driver:
-            if bound_vehicle != scanned_vehicle:
+            if normalize_plate(bound_vehicle) != normalize_plate(scanned_vehicle):
                 return jsonify({
                     "status": "error",
-                    "error": "Face already registered",
-                    "message": f"Error: Face already registered! This face is registered to vehicle {bound_vehicle} (Driver: {bound_driver}). Unauthorized driver for {scanned_vehicle} (Registered: {registered_driver_name}).",
+                    "error": "Driver registered to another vehicle",
+                    "message": f"Driver {bound_driver} is assigned to vehicle {bound_vehicle}, not {scanned_vehicle} (Registered: {registered_driver_name}).",
                     "registeredVehicle": bound_vehicle,
                     "registeredDriver": bound_driver,
                     "targetVehicle": scanned_vehicle,
                     "targetDriver": registered_driver_name
                 }), 400
+        elif registered_driver_name.lower() != current_person:
+            return jsonify({
+                "status": "error",
+                "error": "Driver record mismatch",
+                "message": f"Driver '{current_person}' does not match registered driver {registered_driver_name} for {scanned_vehicle}.",
+                "targetVehicle": scanned_vehicle,
+                "targetDriver": registered_driver_name
+            }), 400
                 
-        # If person matches the vehicle's driver:
         return jsonify({
             "status": "success",
-            "message": f"Driver identity verified! Face matches registered driver {registered_driver_name} for vehicle {scanned_vehicle}.",
-            "vehicle": scanned_vehicle,
+            "message": f"Driver-vehicle assignment matched: {registered_driver_name} is registered for {vehicle_info['vehicle_no']} (simulated record check).",
+            "vehicle": vehicle_info['vehicle_no'],
             "driver": registered_driver_name
         })
     except Exception as e:
@@ -1016,6 +1847,7 @@ except Exception:
     pass
 
 @app.route('/api/admin/documents', methods=['GET'])
+@require_admin
 def get_admin_documents():
     conn = get_db_connection()
     if not conn:
@@ -1044,6 +1876,7 @@ def get_admin_documents():
         conn.close()
 
 @app.route('/api/admin/documents/<int:doc_id>/action', methods=['POST'])
+@require_admin
 def review_admin_document(doc_id):
     data = request.json or {}
     action = data.get('action')
@@ -1084,13 +1917,14 @@ def review_admin_document(doc_id):
         conn.close()
 
 @app.route('/api/trips/<vehicle_no>', methods=['GET'])
+@require_driver_vehicle()
 def get_trips(vehicle_no):
     conn = get_db_connection()
     if not conn:
         return jsonify({"error": "Database connection failed"}), 500
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+        cursor.execute("SELECT id FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
         vehicle = cursor.fetchone()
         if not vehicle:
             return jsonify({"status": "success", "trips": []})
@@ -1100,7 +1934,14 @@ def get_trips(vehicle_no):
             WHERE vehicle_id = %s
             ORDER BY created_at DESC
         """, (vehicle['id'],))
-        trips = [dict(r) for r in cursor.fetchall()]
+        trips = []
+        for r in cursor.fetchall():
+            row = dict(r)
+            transits = find_route(row.get('start_location'), row.get('end_location'))
+            row['intermediate'] = ' -> '.join(transits) if transits else 'Direct State Border'
+            row['checkpoint'] = f"{row.get('end_location')} Border Checkpost" if row.get('end_location') else 'State Checkpost'
+            row['status'] = 'Completed'
+            trips.append(row)
         return jsonify({"status": "success", "trips": trips})
     except Exception as e:
         return jsonify({"error": str(e)}), 500
@@ -1108,20 +1949,11 @@ def get_trips(vehicle_no):
         conn.close()
 
 @app.route('/api/analytics/tax/<vehicle_no>', methods=['GET'])
+@require_driver_vehicle()
 def get_tax_analytics(vehicle_no):
     rolling_months = get_rolling_six_months()
     earliest = rolling_months[0]
     window_start = datetime.date(earliest['year'], earliest['month_num'], 1)
-
-    # Monthly baseline statutory estimates keyed by calendar month (1..12)
-    monthly_tax_baseline = {
-        1: 17400, 2: 15900, 3: 20400, 4: 16200, 5: 18100, 6: 14200,
-        7: 18500, 8: 12800, 9: 22100, 10: 19400, 11: 16800, 12: 20600
-    }
-    monthly_toll_baseline = {
-        1: 4900, 2: 4400, 3: 5900, 4: 4600, 5: 5300, 6: 4200,
-        7: 5600, 8: 3900, 9: 6800, 10: 5100, 11: 4700, 12: 6100
-    }
 
     db_state_taxes = {}
     db_tolls = {}
@@ -1129,7 +1961,7 @@ def get_tax_analytics(vehicle_no):
     if conn:
         try:
             cursor = conn.cursor(dictionary=True)
-            cursor.execute("SELECT id FROM vehicles WHERE vehicle_no = %s", (vehicle_no,))
+            cursor.execute("SELECT id FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
             vehicle = cursor.fetchone()
             if vehicle:
                 vid = vehicle['id']
@@ -1158,9 +1990,8 @@ def get_tax_analytics(vehicle_no):
     analytics = []
     for m_info in rolling_months:
         key = (m_info['year'], m_info['month_num'])
-        m_num = m_info['month_num']
-        state_tax = db_state_taxes.get(key) or monthly_tax_baseline[m_num]
-        toll_charges = db_tolls.get(key) or monthly_toll_baseline[m_num]
+        state_tax = db_state_taxes.get(key, 0)
+        toll_charges = db_tolls.get(key, 0)
         analytics.append({
             "month": m_info['month'],
             "fullMonth": m_info['fullMonth'],
@@ -1187,24 +2018,22 @@ def admin_login():
 
     conn = get_db_connection()
     if not conn:
-        if username == 'admin' and password == 'Admin@BorderPass2026':
-            return jsonify({
-                "status": "success",
-                "admin": {
-                    "username": "admin",
-                    "name": "Central RTO Director",
-                    "role": "SUPER_ADMIN",
-                    "department": "MoRTH Interstate Enforcement"
-                }
-            })
-        return jsonify({"error": "Database connection offline"}), 500
+        return jsonify({"error": "Database connection offline"}), 503
 
     try:
         cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT id, username, password, role, name, department FROM admins WHERE username = %s", (username,))
         admin = cursor.fetchone()
 
-        if not admin or admin['password'] != password:
+        stored_pw = admin['password'] if admin else ''
+        pw_ok = False
+        if admin:
+            if stored_pw.startswith(('pbkdf2:', 'scrypt:')):
+                pw_ok = check_password_hash(stored_pw, password)
+            else:
+                pw_ok = hmac.compare_digest(stored_pw, password)
+
+        if not admin or not pw_ok:
             return jsonify({"error": "Invalid administrator credentials or unauthorized clearance level."}), 401
 
         cursor.execute("""
@@ -1213,8 +2042,10 @@ def admin_login():
         """, (admin['id'], admin['name'], admin['username']))
         conn.commit()
 
-        return jsonify({
+        token = issue_admin_token(admin)
+        resp = make_response(jsonify({
             "status": "success",
+            "token": token,
             "admin": {
                 "id": admin['id'],
                 "username": admin['username'],
@@ -1222,7 +2053,8 @@ def admin_login():
                 "role": admin['role'],
                 "department": admin['department']
             }
-        })
+        }))
+        return _attach_session_cookie(resp, token)
     except Exception as e:
         return jsonify({"error": str(e)}), 500
     finally:
@@ -1230,24 +2062,11 @@ def admin_login():
 
 
 @app.route('/api/admin/dashboard/stats', methods=['GET'])
+@require_admin
 def get_admin_dashboard_stats():
     conn = get_db_connection()
     if not conn:
-        return jsonify({
-            "status": "success",
-            "stats": {
-                "total_vehicles": 8,
-                "total_drivers": 8,
-                "pending_vehicle_approvals": 1,
-                "pending_document_approvals": 3,
-                "approved_vehicles": 7,
-                "rejected_documents": 3,
-                "expiring_documents": 2,
-                "expired_documents": 1
-            },
-            "recent_activities": [],
-            "recent_vehicles": []
-        })
+        return jsonify({"error": "Database connection offline"}), 503
 
     try:
         cursor = conn.cursor(dictionary=True)
@@ -1303,6 +2122,7 @@ def get_admin_dashboard_stats():
 
 
 @app.route('/api/admin/vehicles/all', methods=['GET'])
+@require_admin
 def get_admin_all_vehicles():
     conn = get_db_connection()
     if not conn:
@@ -1329,6 +2149,7 @@ def get_admin_all_vehicles():
 
 
 @app.route('/api/admin/vehicles/<vehicle_no>/action', methods=['POST'])
+@require_admin
 def admin_vehicle_action(vehicle_no):
     data = request.json or {}
     action = data.get('action')
@@ -1367,6 +2188,7 @@ def admin_vehicle_action(vehicle_no):
 
 
 @app.route('/api/admin/tax-rates', methods=['GET'])
+@require_admin
 def get_admin_tax_rates():
     conn = get_db_connection()
     if not conn:
@@ -1383,6 +2205,7 @@ def get_admin_tax_rates():
 
 
 @app.route('/api/admin/tax-rates', methods=['POST'])
+@require_admin
 def update_admin_tax_rate():
     data = request.json or {}
     state_name = data.get('state_name')
@@ -1421,6 +2244,7 @@ def update_admin_tax_rate():
 
 
 @app.route('/api/admin/audit-logs', methods=['GET'])
+@require_admin
 def get_admin_audit_logs():
     conn = get_db_connection()
     if not conn:

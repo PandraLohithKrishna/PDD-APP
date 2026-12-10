@@ -1,8 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { Fragment, useState, useEffect, useCallback } from 'react';
 import {
-  MapPin, Navigation, Loader2, Truck, Flag, AlertCircle,
-  CreditCard, CheckCircle2, ChevronRight, ShieldCheck, Sparkles,
-  ArrowRight, Scale, BookOpen, Layers
+  Navigation, Loader2, AlertCircle,
+  CheckCircle2, ChevronRight,
+  ArrowRight, BookOpen, Layers
 } from 'lucide-react';
 import { analyzeRoute, startJourney, getCompliance } from '../services/api';
 import { setMonitoringRoute } from '../services/alertService';
@@ -147,7 +147,7 @@ const RoutePlanner = ({ activeVehicle }) => {
     };
   };
 
-  const runRouteAnalysis = async (fromState, toState, vCategory) => {
+  const runRouteAnalysis = useCallback(async (fromState, toState, vCategory) => {
     if (fromState === toState) {
       setError('Please select two distinct states for interstate commercial transit.');
       return;
@@ -175,13 +175,20 @@ const RoutePlanner = ({ activeVehicle }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [activeVehicle]);
 
   useEffect(() => {
-    if (startState && destState && startState !== destState) {
-      runRouteAnalysis(startState, destState, vehicleCategory);
-    }
-  }, [startState, destState, vehicleCategory, activeVehicle]);
+    let active = true;
+    const init = async () => {
+      if (active && startState && destState && startState !== destState) {
+        await runRouteAnalysis(startState, destState, vehicleCategory);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
+  }, [startState, destState, vehicleCategory, activeVehicle, runRouteAnalysis]);
 
   const handleAnalyze = async (e) => {
     if (e) e.preventDefault();
@@ -365,7 +372,7 @@ const RoutePlanner = ({ activeVehicle }) => {
                     };
 
                 return (
-                  <React.Fragment key={`${st}-${i}`}>
+                  <Fragment key={`${st}-${i}`}>
                     <div style={{
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -392,7 +399,7 @@ const RoutePlanner = ({ activeVehicle }) => {
                     {i < routeData.route.length - 1 && (
                       <ChevronRight size={16} color="var(--text-muted)" />
                     )}
-                  </React.Fragment>
+                  </Fragment>
                 );
               })}
             </div>
@@ -435,7 +442,7 @@ const RoutePlanner = ({ activeVehicle }) => {
             {transitStates.length > 0 ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 {transitStates.map((st, idx) => (
-                  <React.Fragment key={st}>
+                  <Fragment key={st}>
                     <span style={{
                       background: 'var(--surface-white)',
                       border: '1px solid var(--status-expiring-border)',
@@ -450,7 +457,7 @@ const RoutePlanner = ({ activeVehicle }) => {
                     {idx < transitStates.length - 1 && (
                       <ArrowRight size={13} color="var(--status-expiring)" />
                     )}
-                  </React.Fragment>
+                  </Fragment>
                 ))}
               </div>
             ) : (
