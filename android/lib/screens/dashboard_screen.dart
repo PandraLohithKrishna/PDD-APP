@@ -226,26 +226,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'INTERSTATE CORRIDOR STATUS',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.7,
-                            color: AppTheme.textSecondary,
+                    SizedBox(
+                      width: double.infinity,
+                      child: Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          const Text(
+                            'INTERSTATE CORRIDOR STATUS',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.7,
+                              color: AppTheme.textSecondary,
+                            ),
                           ),
-                        ),
-                        isClear
-                            ? BpStatusBadge.valid('Cleared For Transit')
-                            : isExpired
-                                ? BpStatusBadge.expired(
-                                    'Action Required: Expired')
-                                : BpStatusBadge.expiring(
-                                    'Caution: Expiring Soon'),
-                      ],
+                          isClear
+                              ? BpStatusBadge.valid('Cleared For Transit')
+                              : isExpired
+                                  ? BpStatusBadge.expired(
+                                      'Action Required: Expired')
+                                  : BpStatusBadge.expiring(
+                                      'Caution: Expiring Soon'),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     Text(
@@ -313,12 +319,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Icon(LucideIcons.truck,
                           size: 17, color: AppTheme.primary),
                       SizedBox(width: 8),
-                      Text(
-                        'Vehicle Specifications',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: AppTheme.textPrimary,
+                      Expanded(
+                        child: Text(
+                          'Vehicle Specifications',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
                         ),
                       ),
                     ],
@@ -513,28 +521,35 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(
-                            LucideIcons.fileText,
-                            size: 17,
-                            color: AppTheme.primary,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Mandatory Compliance Matrix',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                        ],
+                      const Icon(
+                        LucideIcons.fileText,
+                        size: 17,
+                        color: AppTheme.primary,
                       ),
-                      if (widget.onNavigateTab != null)
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Mandatory Compliance Matrix',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (widget.onNavigateTab != null) ...[
+                        const SizedBox(width: 8),
                         TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
                           onPressed: () => widget.onNavigateTab!(2),
                           child: const Text(
                             'View All →',
@@ -545,6 +560,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ),
                         ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -613,6 +629,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
                             badge,
                           ],
                         ),
@@ -635,29 +652,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      const Row(
-                        children: [
-                          Icon(
-                            LucideIcons.clock,
-                            size: 17,
-                            color: AppTheme.secondary,
-                          ),
-                          SizedBox(width: 8),
-                          Text(
-                            'Recent Transit Corridors',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.textPrimary,
-                            ),
-                          ),
-                        ],
+                      const Icon(
+                        LucideIcons.clock,
+                        size: 17,
+                        color: AppTheme.secondary,
                       ),
-                      if (widget.onNavigateTab != null)
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Recent Transit Corridors',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      if (widget.onNavigateTab != null) ...[
+                        const SizedBox(width: 8),
                         TextButton(
-                          onPressed: () => widget.onNavigateTab!(5),
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: () => widget.onNavigateTab!(4),
                           child: const Text(
                             'Full Ledger →',
                             style: TextStyle(
@@ -667,6 +691,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                           ),
                         ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -722,6 +747,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
                             Text(
                               '₹${t['total_tax'] ?? 0}',
                               style: const TextStyle(
@@ -766,13 +792,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(
-            '$label:',
-            style:
-                const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+          Flexible(
+            flex: 2,
+            child: Text(
+              '$label:',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: AppTheme.textSecondary,
+              ),
+            ),
           ),
           const SizedBox(width: 12),
           Flexible(
+            flex: 3,
             child: Text(
               value,
               textAlign: TextAlign.right,

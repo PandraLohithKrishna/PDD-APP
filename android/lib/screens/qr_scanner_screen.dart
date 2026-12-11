@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
@@ -58,6 +59,7 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
   String selectedDriverPerson = '';
   bool isVerifyingFace = false;
   Map<String, dynamic>? faceVerificationResult;
+  Timer? _passRefreshTimer;
 
   @override
   void initState() {
@@ -66,11 +68,32 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     _fetchAvailableVehicles();
   }
 
-  Future<void> _fetchMyData() async {
-    setState(() {
-      isLoadingMyData = true;
-      myErrorResponse = null;
+  @override
+  void dispose() {
+    _passRefreshTimer?.cancel();
+    super.dispose();
+  }
+
+  void _schedulePassRefresh(dynamic rawTtlSeconds) {
+    _passRefreshTimer?.cancel();
+    if (!mounted) return;
+    final ttlSeconds = rawTtlSeconds is num
+        ? rawTtlSeconds.toInt()
+        : int.tryParse(rawTtlSeconds?.toString() ?? '') ?? 300;
+    final delaySeconds = (ttlSeconds - 45).clamp(60, 255);
+    _passRefreshTimer = Timer(Duration(seconds: delaySeconds), () {
+      if (!mounted || isInspectorMode) return;
+      _fetchMyData(silent: true);
     });
+  }
+
+  Future<void> _fetchMyData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        isLoadingMyData = true;
+        myErrorResponse = null;
+      });
+    }
     final compRes = await ApiService.getCompliance(widget.vehicleNo);
     final docRes = await ApiService.getDocuments(widget.vehicleNo);
     if (!mounted) return;
@@ -78,38 +101,15 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       if (compRes['status'] == 'success') {
         myCompliance = compRes;
         myDocs = docRes['documents'] ?? [];
-      } else {
+        myErrorResponse = null;
+      } else if (!silent) {
         myCompliance = null;
         myErrorResponse = compRes;
       }
       isLoadingMyData = false;
     });
-  }
-
-  Future<void> _issueFreshQrPass() async {
-    final res = await ApiService.issueQrPass(widget.vehicleNo);
-    if (!mounted) return;
-    if (res['status'] == 'success' && res['pass_token'] != null) {
-      setState(() {
-        myCompliance = {
-          ...?myCompliance,
-          'pass_token': res['pass_token'],
-        };
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Issued fresh single-use QR pass (5-min expiry).'),
-          backgroundColor: AppTheme.statusGreen,
-        ),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content:
-              Text(res['message']?.toString() ?? 'Could not issue QR pass.'),
-          backgroundColor: AppTheme.statusRed,
-        ),
-      );
+    if (compRes['status'] == 'success' && compRes['pass_token'] != null) {
+      _schedulePassRefresh(compRes['qr_ttl_seconds']);
     }
   }
 
@@ -276,7 +276,10 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                         onTap: () => setState(() => isInspectorMode = false),
                         borderRadius: BorderRadius.circular(9),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
+                          ),
                           decoration: BoxDecoration(
                             color: !isInspectorMode
                                 ? AppTheme.primary
@@ -294,14 +297,17 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                                     : AppTheme.textSecondary,
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                'Driver B-Pass Card',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: !isInspectorMode
-                                      ? Colors.white
-                                      : AppTheme.textSecondary,
+                              Flexible(
+                                child: Text(
+                                  'Driver B-Pass Card',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                    color: !isInspectorMode
+                                        ? Colors.white
+                                        : AppTheme.textSecondary,
+                                  ),
                                 ),
                               ),
                             ],
@@ -314,7 +320,10 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                         onTap: () => setState(() => isInspectorMode = true),
                         borderRadius: BorderRadius.circular(9),
                         child: Container(
-                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 10,
+                          ),
                           decoration: BoxDecoration(
                             color: isInspectorMode
                                 ? AppTheme.primaryDark
@@ -332,14 +341,17 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                                     : AppTheme.textSecondary,
                               ),
                               const SizedBox(width: 6),
-                              Text(
-                                'Checkpost Terminal',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 12.5,
-                                  color: isInspectorMode
-                                      ? Colors.white
-                                      : AppTheme.textSecondary,
+                              Flexible(
+                                child: Text(
+                                  'Checkpost Terminal',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12.5,
+                                    color: isInspectorMode
+                                        ? Colors.white
+                                        : AppTheme.textSecondary,
+                                  ),
                                 ),
                               ),
                             ],
@@ -573,19 +585,13 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'Neutral single-use checkpost token (5-min expiry). Officer checkpost view determines Green / Yellow / Red clearance on scan.',
+                  'Neutral encrypted transit QR for checkpost clearance. Single-use token refreshes automatically before expiry.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppTheme.textSecondary,
                     fontSize: 11.5,
                     height: 1.35,
                   ),
-                ),
-                const SizedBox(height: 10),
-                OutlinedButton.icon(
-                  onPressed: _issueFreshQrPass,
-                  icon: const Icon(LucideIcons.refreshCw, size: 14),
-                  label: const Text('Issue Fresh Single-Use QR'),
                 ),
                 const SizedBox(height: 18),
 

@@ -10,7 +10,6 @@ import 'documents_screen.dart';
 import 'qr_scanner_screen.dart';
 import 'route_planner_screen.dart';
 import 'transit_history_screen.dart';
-import 'wallet_screen.dart';
 
 class MainScaffold extends StatefulWidget {
   final Map<String, dynamic> user;
@@ -39,7 +38,7 @@ class _MainScaffoldState extends State<MainScaffold> {
   int _currentIndex = 0;
 
   void _switchTab(int index) {
-    if (index >= 0 && index < 6) {
+    if (index >= 0 && index < 5) {
       setState(() => _currentIndex = index);
     }
   }
@@ -144,15 +143,11 @@ class _MainScaffoldState extends State<MainScaffold> {
       ),
       RoutePlannerScreen(
         vehicleNo: activeVehicle,
-        onTripLogged: () => _switchTab(5),
+        onTripLogged: () => _switchTab(4),
       ),
       DocumentsScreen(
         vehicleNo: activeVehicle,
         userScope: userScope,
-        onSessionExpired: widget.onLogout,
-      ),
-      WalletScreen(
-        vehicleNo: activeVehicle,
         onSessionExpired: widget.onLogout,
       ),
       QRScannerScreen(
@@ -190,12 +185,15 @@ class _MainScaffoldState extends State<MainScaffold> {
             Expanded(
               child: Row(
                 children: [
-                  const Text(
-                    'BorderPass',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppTheme.textPrimary,
+                  const Flexible(
+                    child: Text(
+                      'BorderPass',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -301,10 +299,6 @@ class _MainScaffoldState extends State<MainScaffold> {
             BottomNavigationBarItem(
               icon: Icon(LucideIcons.fileCheck, size: 19),
               label: 'Locker',
-            ),
-            BottomNavigationBarItem(
-              icon: Icon(LucideIcons.wallet, size: 19),
-              label: 'Wallet',
             ),
             BottomNavigationBarItem(
               icon: Icon(LucideIcons.qrCode, size: 19),

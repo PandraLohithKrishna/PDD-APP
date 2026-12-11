@@ -28,6 +28,49 @@ String buildGoogleMapsEmbedUrl(List<String> routeStates) {
   return 'https://maps.google.com/maps?saddr=$origin&daddr=$destinations&t=m&hl=en&output=embed';
 }
 
+/// Wraps the Google Maps embed URL in an HTML `<iframe>` so Google Maps Embed
+/// renders inside Android WebView instead of rejecting direct top-level loads.
+String buildGoogleMapsIframeHtml(List<String> routeStates) {
+  final embedUrl = buildGoogleMapsEmbedUrl(routeStates);
+  final safeSrc = embedUrl
+      .replaceAll('&', '&amp;')
+      .replaceAll('"', '&quot;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+  return '''<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #F8FAFC;
+  }
+  iframe {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    display: block;
+  }
+</style>
+</head>
+<body>
+  <iframe
+    title="Google Maps Interstate Corridor"
+    src="$safeSrc"
+    allowfullscreen
+    loading="lazy"
+    referrerpolicy="no-referrer-when-downgrade">
+  </iframe>
+</body>
+</html>''';
+}
+
 /// Interactive Google Maps corridor widget for Android Route Planner.
 class RouteCorridorMap extends StatefulWidget {
   final List<String> routeStates;
@@ -69,7 +112,10 @@ class _RouteCorridorMapState extends State<RouteCorridorMap> {
           _mapLoading = true;
           _mapError = null;
         });
-        _controller!.loadRequest(Uri.parse(newUrl));
+        _controller!.loadHtmlString(
+          buildGoogleMapsIframeHtml(widget.routeStates),
+          baseUrl: 'https://maps.google.com/',
+        );
       } else {
         _initControllerIfSupported();
       }
@@ -112,7 +158,10 @@ class _RouteCorridorMapState extends State<RouteCorridorMap> {
           },
         ),
       )
-      ..loadRequest(Uri.parse(_embedUrl));
+      ..loadHtmlString(
+        buildGoogleMapsIframeHtml(widget.routeStates),
+        baseUrl: 'https://maps.google.com/',
+      );
 
     _controller = controller;
     _mapLoading = true;
@@ -129,7 +178,10 @@ class _RouteCorridorMapState extends State<RouteCorridorMap> {
       _mapLoading = true;
       _mapError = null;
     });
-    _controller!.loadRequest(Uri.parse(_embedUrl));
+    _controller!.loadHtmlString(
+      buildGoogleMapsIframeHtml(widget.routeStates),
+      baseUrl: 'https://maps.google.com/',
+    );
   }
 
   @override

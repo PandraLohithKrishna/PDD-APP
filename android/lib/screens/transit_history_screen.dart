@@ -4,6 +4,34 @@ import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bp_ui.dart';
 
+/// Safely parses numeric, numeric-string, currency-formatted, null, or malformed
+/// `total_tax` payloads into a finite `double`.
+double parseTaxAmount(dynamic raw) {
+  if (raw == null) return 0.0;
+  if (raw is num) {
+    return raw.isFinite ? raw.toDouble() : 0.0;
+  }
+  final cleaned = raw
+      .toString()
+      .trim()
+      .replaceAll('₹', '')
+      .replaceAll(',', '')
+      .replaceAll(' ', '');
+  if (cleaned.isEmpty) return 0.0;
+  final parsed = double.tryParse(cleaned);
+  if (parsed == null || !parsed.isFinite) return 0.0;
+  return parsed;
+}
+
+/// Formats parsed border tax totals cleanly for display.
+String formatTaxRupees(dynamic raw) {
+  final amount = parseTaxAmount(raw);
+  if ((amount - amount.roundToDouble()).abs() < 0.005) {
+    return '₹${amount.round()}';
+  }
+  return '₹${amount.toStringAsFixed(2)}';
+}
+
 class TransitHistoryScreen extends StatefulWidget {
   final String vehicleNo;
   final VoidCallback? onNewDispatch;
@@ -77,12 +105,8 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
     }).toList();
 
     filtered.sort((a, b) {
-      final num taxA = (a['total_tax'] as num?) ??
-          num.tryParse(a['total_tax']?.toString() ?? '0') ??
-          0;
-      final num taxB = (b['total_tax'] as num?) ??
-          num.tryParse(b['total_tax']?.toString() ?? '0') ??
-          0;
+      final taxA = parseTaxAmount(a['total_tax']);
+      final taxB = parseTaxAmount(b['total_tax']);
       final dateA = DateTime.tryParse(a['created_at']?.toString() ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0);
       final dateB = DateTime.tryParse(b['created_at']?.toString() ?? '') ??
@@ -107,13 +131,9 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final visibleTrips = _filteredTrips;
-    final num totalTaxes = trips.fold<num>(
-      0,
-      (sum, item) =>
-          sum +
-          ((item['total_tax'] as num?) ??
-              num.tryParse(item['total_tax']?.toString() ?? '0') ??
-              0),
+    final double totalTaxes = trips.fold<double>(
+      0.0,
+      (sum, item) => sum + parseTaxAmount(item['total_tax']),
     );
 
     if (loading) {
@@ -191,7 +211,7 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                 Expanded(
                   child: _summaryTile(
                     'Audited Border Taxes',
-                    '₹$totalTaxes',
+                    formatTaxRupees(totalTaxes),
                     LucideIcons.indianRupee,
                     AppTheme.statusGreen,
                   ),
@@ -286,7 +306,7 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                 final checkpoint =
                     trip['checkpoint']?.toString() ?? '$end Checkpost';
                 final status = trip['status']?.toString() ?? 'Cleared';
-                final tax = trip['total_tax'] ?? 0;
+                final taxFormatted = formatTaxRupees(trip['total_tax']);
                 final createdAt = trip['created_at']?.toString() ?? '';
 
                 return Container(
@@ -313,8 +333,9 @@ class _TransitHistoryScreenState extends State<TransitHistoryScreen> {
                               ),
                             ),
                           ),
+                          const SizedBox(width: 8),
                           Text(
-                            '₹$tax',
+                            taxFormatted,
                             style: const TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w800,

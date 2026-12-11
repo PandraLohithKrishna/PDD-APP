@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:bpass/main.dart';
+import 'package:bpass/screens/dashboard_screen.dart';
 import 'package:bpass/screens/documents_screen.dart';
 import 'package:bpass/screens/main_scaffold.dart';
 import 'package:bpass/screens/qr_scanner_screen.dart';
@@ -245,18 +246,21 @@ void main() {
   });
 
   testWidgets(
-      'QRScannerScreen renders Driver B-Pass Card with 5 compliance nodes and handles fresh pass issuance',
+      'QRScannerScreen renders Driver B-Pass Card automatically without Issue Fresh button and auto-refreshes before expiry',
       (WidgetTester tester) async {
+    int complianceCalls = 0;
     ApiService.setClientForTesting(
       MockClient((request) async {
         if (request.url.path.contains('/compliance/')) {
+          complianceCalls++;
           return http.Response(
             jsonEncode({
               'status': 'success',
               'vehicle': 'MH 01 AB 1234',
               'compliance_status': 'valid',
               'driver_name': 'Ravi',
-              'pass_token': 'initial.qr.token',
+              'pass_token': 'auto.qr.token.$complianceCalls',
+              'qr_ttl_seconds': 300,
             }),
             200,
           );
@@ -283,12 +287,6 @@ void main() {
             200,
           );
         }
-        if (request.url.path.contains('/qr/issue/')) {
-          return http.Response(
-            jsonEncode({'status': 'success', 'pass_token': 'fresh.qr.token'}),
-            200,
-          );
-        }
         return http.Response(
             jsonEncode({'status': 'success', 'vehicles': []}), 200);
       }),
@@ -305,13 +303,17 @@ void main() {
     expect(find.text('Registration Certificate (RC)'), findsOneWidget);
     expect(find.text('Pollution Under Control (PUC)'), findsOneWidget);
     expect(find.text('Fitness Certificate'), findsOneWidget);
+    expect(find.textContaining('Issue Fresh'), findsNothing);
+    expect(complianceCalls, 1);
 
-    await tester.ensureVisible(find.text('Issue Fresh Single-Use QR'));
-    await tester.tap(find.text('Issue Fresh Single-Use QR'));
+    // Advance past the transparent pre-expiry refresh window (300 - 45 = 255s).
+    await tester.pump(const Duration(seconds: 260));
     await tester.pumpAndSettle();
 
-    expect(find.text('Issued fresh single-use QR pass (5-min expiry).'),
-        findsOneWidget);
+    expect(complianceCalls, 2);
+
+    // Dispose cleanly so the newly scheduled timer cancels before teardown.
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('WalletScreen and TransitHistoryScreen display live API data',
@@ -533,5 +535,352 @@ void main() {
 
     expect(find.text('Server Request Error'), findsOneWidget);
     expect(find.textContaining('1054'), findsOneWidget);
+  });
+
+  test('buildGoogleMapsIframeHtml wraps embed URL inside responsive iframe',
+      () {
+    final html = buildGoogleMapsIframeHtml(
+      const ['Gujarat', 'Madhya Pradesh', 'Maharashtra'],
+    );
+    expect(html, contains('<iframe'));
+    expect(
+      html,
+      contains(
+        'src="https://maps.google.com/maps?saddr=Gujarat%2C%20India&amp;daddr=Madhya%20Pradesh%2C%20India+to:Maharashtra%2C%20India&amp;t=m&amp;hl=en&amp;output=embed"',
+      ),
+    );
+    expect(html, contains('width: 100%'));
+    expect(html, contains('height: 100%'));
+  });
+
+  test(
+      'parseTaxAmount and formatTaxRupees handle num, String, null, and malformed inputs',
+      () {
+    expect(parseTaxAmount(2800), 2800.0);
+    expect(parseTaxAmount(2800.5), 2800.5);
+    expect(parseTaxAmount('2800.00'), 2800.0);
+    expect(parseTaxAmount('₹7,400'), 7400.0);
+    expect(parseTaxAmount(0), 0.0);
+    expect(parseTaxAmount('0'), 0.0);
+    expect(parseTaxAmount(null), 0.0);
+    expect(parseTaxAmount('N/A'), 0.0);
+    expect(parseTaxAmount(''), 0.0);
+    expect(parseTaxAmount('NaN'), 0.0);
+
+    expect(formatTaxRupees('2800.00'), '₹2800');
+    expect(formatTaxRupees(2800.5), '₹2800.50');
+    expect(formatTaxRupees(0), '₹0');
+    expect(formatTaxRupees(null), '₹0');
+    expect(formatTaxRupees('malformed'), '₹0');
+  });
+
+  testWidgets(
+      'TransitHistoryScreen handles numeric, string, null, and malformed total_tax without crashing',
+      (WidgetTester tester) async {
+    ApiService.setClientForTesting(
+      MockClient((request) async {
+        if (request.url.path.contains('/trips/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'trips': [
+                {
+                  'id': 1,
+                  'start_location': 'Gujarat',
+                  'end_location': 'Maharashtra',
+                  'total_tax': '2800.00',
+                  'created_at': '2026-12-09',
+                  'checkpoint': 'Vapi Checkpost',
+                  'status': 'Cleared',
+                },
+                {
+                  'id': 2,
+                  'start_location': 'Punjab',
+                  'end_location': 'Haryana',
+                  'total_tax': 0,
+                  'created_at': '2026-12-10',
+                  'checkpoint': 'Ambala Checkpost',
+                  'status': 'Cleared',
+                },
+                {
+                  'id': 3,
+                  'start_location': 'Rajasthan',
+                  'end_location': 'Delhi',
+                  'total_tax': null,
+                  'created_at': '2026-12-08',
+                  'checkpoint': 'Shahjahanpur Checkpost',
+                  'status': 'Cleared',
+                },
+                {
+                  'id': 4,
+                  'start_location': 'Karnataka',
+                  'end_location': 'Kerala',
+                  'total_tax': 'N/A',
+                  'created_at': '2026-12-07',
+                  'checkpoint': 'Walayar Checkpost',
+                  'status': 'Cleared',
+                },
+                {
+                  'id': 5,
+                  'start_location': 'Assam',
+                  'end_location': 'West Bengal',
+                  'total_tax': 1200,
+                  'created_at': '2026-12-11',
+                  'checkpoint': 'Boxirhat Checkpost',
+                  'status': 'Cleared',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: TransitHistoryScreen(vehicleNo: 'MH 01 AB 1234')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('₹4000'), findsOneWidget);
+    expect(find.text('₹2800'), findsOneWidget);
+    expect(find.text('₹1200'), findsOneWidget);
+    expect(find.text('₹0'), findsNWidgets(3));
+
+    // Exercise tax sort dropdown to verify String/null/malformed sorting never throws.
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tax High').last);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'DashboardScreen renders without layout overflow at 320dp and 360dp phone widths',
+      (WidgetTester tester) async {
+    ApiService.setClientForTesting(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.contains('/compliance/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'compliance_status': 'invalid',
+              'type': 'Heavy Multi-Axle Goods Carrier',
+              'driver_name': 'Maheshwari Transport',
+              'stats': {
+                'monthly': 4200,
+                'total_trips': 6,
+                'history': [],
+              },
+            }),
+            200,
+          );
+        }
+        if (path.contains('/documents/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'documents': [
+                {
+                  'id': 1,
+                  'name': 'Pollution Under Control (PUC)',
+                  'status': 'valid',
+                  'admin_status': 'approved',
+                  'expiry': '2028-04-12',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (path.contains('/tax-analytics/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'analytics': [
+                {
+                  'month': 'Dec',
+                  'stateTax': 2800,
+                  'tollCharges': 450,
+                  'total': 3250,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (path.contains('/trips/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'trips': [
+                {
+                  'start_location': 'Gujarat',
+                  'end_location': 'Maharashtra',
+                  'created_at': '2026-12-10',
+                  'total_tax': '2800.00',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'status': 'success'}), 200);
+      }),
+    );
+
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    for (final width in [320.0, 360.0]) {
+      tester.view.physicalSize = Size(width, 780);
+      tester.view.devicePixelRatio = 1.0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DashboardScreen(
+              vehicleNo: 'GJ 08 AS 5432',
+              onNavigateTab: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.takeException(),
+        isNull,
+        reason: 'DashboardScreen overflowed at ${width}dp',
+      );
+      expect(find.text('Mandatory Compliance Matrix'), findsOneWidget);
+      expect(find.text('Recent Transit Corridors'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+  });
+
+  testWidgets(
+      'MainScaffold driver navigation has exact 5 website tabs without Wallet and opens each screen',
+      (WidgetTester tester) async {
+    ApiService.setDriverToken('driver-test-token');
+    ApiService.setClientForTesting(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.contains('/compliance/')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'compliance_status': 'valid',
+              'type': 'Heavy Wheeler',
+              'driver_name': 'Ravi',
+              'pass_token': 'driver.pass.token',
+              'qr_ttl_seconds': 300,
+              'stats': {'monthly': 0, 'total_trips': 0, 'history': []},
+            }),
+            200,
+          );
+        }
+        if (path.contains('/documents/')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'documents': []}),
+            200,
+          );
+        }
+        if (path.contains('/tax-analytics/')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'analytics': []}),
+            200,
+          );
+        }
+        if (path.contains('/trips/')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'trips': []}),
+            200,
+          );
+        }
+        if (path.contains('/analyze-route')) {
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'total_tax': 2800,
+              'vehicle_type': 'Heavy Wheeler',
+              'intermediate_states': [],
+              'route': {
+                'distance': '500 km',
+                'duration': '8 hrs',
+                'states': []
+              },
+              'tax_breakdown': [],
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({'status': 'success', 'vehicles': []}),
+          200,
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MainScaffold(
+          user: const {
+            'id': 1,
+            'name': 'Ravi',
+            'role': 'DRIVER',
+            'isAdmin': false,
+            'activeVehicle': 'MH 01 AB 1234',
+          },
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final bottomNav =
+        tester.widget<BottomNavigationBar>(find.byType(BottomNavigationBar));
+    expect(bottomNav.items.length, 5);
+    expect(
+      bottomNav.items.map((item) => item.label).toList(),
+      const ['Command', 'Route', 'Locker', 'Pass', 'Ledger'],
+    );
+    expect(find.text('Wallet'), findsNothing);
+
+    await tester.tap(find.text('Route'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Interstate Corridor Route & Tax Planner'), findsOneWidget);
+
+    await tester.tap(find.text('Locker'));
+    await tester.pumpAndSettle();
+    expect(find.text('Digital Document Locker'), findsOneWidget);
+
+    await tester.tap(find.text('Pass'));
+    await tester.pumpAndSettle();
+    expect(find.text('Digital B-Pass & Verification'), findsOneWidget);
+    expect(find.textContaining('Issue Fresh'), findsNothing);
+
+    await tester.tap(find.text('Ledger'));
+    await tester.pumpAndSettle();
+    expect(find.text('Transit History Ledger'), findsOneWidget);
+
+    await tester.tap(find.text('Command'));
+    await tester.pumpAndSettle();
+    expect(find.text('INTERSTATE CORRIDOR STATUS'), findsOneWidget);
+
+    // Unmount MainScaffold cleanly so IndexedStack QRScannerScreen timer cancels before teardown.
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 }
