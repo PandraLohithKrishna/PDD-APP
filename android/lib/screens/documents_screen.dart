@@ -39,6 +39,7 @@ class DocumentsScreen extends StatefulWidget {
 
 class _DocumentsScreenState extends State<DocumentsScreen> {
   bool loading = true;
+  bool usingOfflineMetadata = false;
   Map<String, dynamic>? errorResponse;
   List<Map<String, dynamic>> docs = [];
 
@@ -51,6 +52,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   Future<void> _fetchDocs() async {
     setState(() {
       loading = true;
+      usingOfflineMetadata = false;
       errorResponse = null;
     });
 
@@ -59,15 +61,48 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
 
     if (res['status'] == 'success') {
       final rawDocs = res['documents'];
+      final parsedDocs = rawDocs is List
+          ? rawDocs
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+      await SecureVault.saveDocumentMetadata(
+        userScope: widget.resolvedScope,
+        vehicleNo: widget.vehicleNo,
+        documents: parsedDocs,
+      );
+      if (!mounted) return;
       setState(() {
-        docs = rawDocs is List
-            ? rawDocs.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
-            : [];
+        docs = parsedDocs;
+        usingOfflineMetadata = false;
         loading = false;
       });
+    } else if (res['offline'] == true) {
+      final cachedDocs = await SecureVault.readDocumentMetadata(
+        userScope: widget.resolvedScope,
+        vehicleNo: widget.vehicleNo,
+      );
+      if (!mounted) return;
+      if (cachedDocs != null && cachedDocs.isNotEmpty) {
+        setState(() {
+          docs = cachedDocs;
+          usingOfflineMetadata = true;
+          errorResponse = null;
+          loading = false;
+        });
+      } else {
+        setState(() {
+          docs = [];
+          usingOfflineMetadata = false;
+          errorResponse = res;
+          loading = false;
+        });
+      }
     } else {
       setState(() {
         docs = [];
+        usingOfflineMetadata = false;
         errorResponse = res;
         loading = false;
       });
@@ -100,6 +135,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
     String pickedMimeType = '';
     bool pickedIsPdf = false;
     Uint8List? pickedBytes;
+    String? extractedFromDate;
     bool extractingDates = false;
     bool uploading = false;
     String? extractionNote;
@@ -150,10 +186,16 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                 fileName: fileName,
               );
               if (!ctx.mounted) return;
-              final extractedExpiry = dateRes['toDate']?.toString().trim() ?? '';
+              final extractedExpiry =
+                  dateRes['toDate']?.toString().trim() ?? '';
+              final foundFrom = dateRes['fromDate']?.toString().trim() ?? '';
               setModalState(() {
                 extractingDates = false;
-                if (dateRes['status'] == 'success' && extractedExpiry.isNotEmpty) {
+                if (foundFrom.isNotEmpty) {
+                  extractedFromDate = foundFrom;
+                }
+                if (dateRes['status'] == 'success' &&
+                    extractedExpiry.isNotEmpty) {
                   expiryCtrl.text = extractedExpiry;
                   extractionSuccess = true;
                   extractionNote =
@@ -178,7 +220,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                 );
               } catch (e) {
                 if (!ctx.mounted) return;
-                setModalState(() => dialogError = 'Could not read selected file: $e');
+                setModalState(
+                    () => dialogError = 'Could not read selected file: $e');
               }
             }
 
@@ -193,7 +236,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
               await handleSelectedBytes(
                 fileName: file.name,
                 bytes: bytes,
-                mimeType: lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg',
+                mimeType:
+                    lowerName.endsWith('.png') ? 'image/png' : 'image/jpeg',
                 isPdf: lowerName.endsWith('.pdf'),
               );
             }
@@ -203,7 +247,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
               final parsedCurrent = DateTime.tryParse(expiryCtrl.text.trim());
               final picked = await showDatePicker(
                 context: ctx,
-                initialDate: parsedCurrent ?? now.add(const Duration(days: 180)),
+                initialDate:
+                    parsedCurrent ?? now.add(const Duration(days: 180)),
                 firstDate: DateTime(2015),
                 lastDate: DateTime(2040),
               );
@@ -242,6 +287,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                 vehicleNo: widget.vehicleNo,
                 docType: selectedType,
                 expiryDate: expiryCtrl.text.trim(),
+                fromDate: extractedFromDate,
                 documentNumber: docNumCtrl.text.trim(),
                 fileBytes: pickedBytes,
                 fileName: pickedFileName,
@@ -296,7 +342,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                           ),
                         ),
                         IconButton(
-                          onPressed: uploading ? null : () => Navigator.of(ctx).pop(),
+                          onPressed:
+                              uploading ? null : () => Navigator.of(ctx).pop(),
                           icon: const Icon(LucideIcons.x, size: 18),
                         ),
                       ],
@@ -309,7 +356,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
-
                     DropdownButtonFormField<String>(
                       value: selectedType,
                       decoration: const InputDecoration(
@@ -332,7 +378,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                             },
                     ),
                     const SizedBox(height: 12),
-
                     TextField(
                       controller: docNumCtrl,
                       enabled: !uploading,
@@ -342,7 +387,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-
                     const Text(
                       'Upload Document Scan (PDF, PNG, JPG) *',
                       style: TextStyle(
@@ -352,7 +396,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       ),
                     ),
                     const SizedBox(height: 8),
-
                     Row(
                       children: [
                         Expanded(
@@ -384,7 +427,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                         ),
                       ],
                     ),
-
                     if (pickedFileName != null && pickedBytes != null) ...[
                       const SizedBox(height: 10),
                       Container(
@@ -431,13 +473,13 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                               const SizedBox(
                                 width: 15,
                                 height: 15,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
                               ),
                           ],
                         ),
                       ),
                     ],
-
                     if (extractionNote != null) ...[
                       const SizedBox(height: 10),
                       Container(
@@ -466,7 +508,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       ),
                     ],
                     const SizedBox(height: 12),
-
                     TextField(
                       controller: expiryCtrl,
                       readOnly: true,
@@ -479,7 +520,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                         ),
                       ),
                     ),
-
                     if (dialogError != null) ...[
                       const SizedBox(height: 10),
                       Text(
@@ -492,7 +532,6 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                       ),
                     ],
                     const SizedBox(height: 16),
-
                     ElevatedButton.icon(
                       onPressed: uploading ? null : submitUpload,
                       icon: uploading
@@ -583,7 +622,8 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
 
     final fileBytes = bytes;
     final docTitle = (doc['name'] ?? doc['type'] ?? 'Certificate').toString();
-    final safeBase = '${widget.vehicleNo}_${docTitle.replaceAll(RegExp(r'\s+'), '_')}';
+    final safeBase =
+        '${widget.vehicleNo}_${docTitle.replaceAll(RegExp(r'\s+'), '_')}';
     final downloadName = '$safeBase${isPdf ? '.pdf' : '.jpg'}';
     final mimeType = isPdf
         ? 'application/pdf'
@@ -689,10 +729,10 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
       ...DocumentsScreen.supportedCategories,
       for (final d in docs)
         if (!DocumentsScreen.supportedCategories.any(
-          (c) =>
-              c.toLowerCase() ==
-              (d['name'] ?? d['type'] ?? '').toString().toLowerCase(),
-        ) &&
+              (c) =>
+                  c.toLowerCase() ==
+                  (d['name'] ?? d['type'] ?? '').toString().toLowerCase(),
+            ) &&
             (d['name'] ?? d['type'] ?? '').toString().trim().isNotEmpty &&
             !DocumentsScreen.supportedCategories.any(
               (c) => (d['name'] ?? d['type'] ?? '')
@@ -786,6 +826,42 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
                 ),
               ),
               const SizedBox(height: 14),
+
+              if (usingOfflineMetadata) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.statusYellowBg,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0x4DD97706)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        LucideIcons.wifiOff,
+                        size: 16,
+                        color: AppTheme.statusYellow,
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Offline Vault Active: Displaying Keystore-encrypted cached certificate metadata. Connect to upload or sync.',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppTheme.textPrimary,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _fetchDocs,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
 
               if (loading)
                 const Padding(

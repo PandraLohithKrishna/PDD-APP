@@ -18,11 +18,26 @@ class QRScannerScreen extends StatefulWidget {
 
 class _QRScannerScreenState extends State<QRScannerScreen> {
   static const List<Map<String, dynamic>> _mandatoryDocNodes = [
-    {'label': 'Registration Certificate (RC)', 'keywords': ['rc', 'registration']},
-    {'label': 'Vehicle Insurance', 'keywords': ['insurance']},
-    {'label': 'National Permit', 'keywords': ['permit']},
-    {'label': 'Pollution Under Control (PUC)', 'keywords': ['puc', 'pollution']},
-    {'label': 'Fitness Certificate', 'keywords': ['fitness']},
+    {
+      'label': 'Registration Certificate (RC)',
+      'keywords': ['rc', 'registration']
+    },
+    {
+      'label': 'Vehicle Insurance',
+      'keywords': ['insurance']
+    },
+    {
+      'label': 'National Permit',
+      'keywords': ['permit']
+    },
+    {
+      'label': 'Pollution Under Control (PUC)',
+      'keywords': ['puc', 'pollution']
+    },
+    {
+      'label': 'Fitness Certificate',
+      'keywords': ['fitness']
+    },
   ];
 
   bool isInspectorMode = false;
@@ -90,7 +105,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(res['message']?.toString() ?? 'Could not issue QR pass.'),
+          content:
+              Text(res['message']?.toString() ?? 'Could not issue QR pass.'),
           backgroundColor: AppTheme.statusRed,
         ),
       );
@@ -227,7 +243,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(LucideIcons.shield, size: 12, color: AppTheme.primary),
+                        Icon(LucideIcons.shield,
+                            size: 12, color: AppTheme.primary),
                         SizedBox(width: 4),
                         Text(
                           'Rule 87',
@@ -351,7 +368,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     if (isLoadingMyData) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 48),
-        child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
+        child:
+            Center(child: CircularProgressIndicator(color: AppTheme.primary)),
       );
     }
 
@@ -363,8 +381,9 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
       );
     }
 
-    final statusStr =
-        (myCompliance?['compliance_status'] ?? 'invalid').toString().toLowerCase();
+    final statusStr = (myCompliance?['compliance_status'] ?? 'invalid')
+        .toString()
+        .toLowerCase();
     final isClear = statusStr == 'valid';
     final isExpiring = statusStr == 'expiring';
 
@@ -457,6 +476,74 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                       letterSpacing: 1.8,
                       color: AppTheme.primaryDark,
                     ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // Driver & Category Meta Strip matching QRScanner.jsx
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppTheme.surfaceSubtle,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: AppTheme.borderColor),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'DESIGNATED DRIVER',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          Flexible(
+                            child: Text(
+                              myCompliance?['driver_name']?.toString() ??
+                                  'Registered Driver',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          const Text(
+                            'CATEGORY / CLASS',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: AppTheme.textSecondary,
+                            ),
+                          ),
+                          Flexible(
+                            child: Text(
+                              myCompliance?['type']?.toString() ??
+                                  'Heavy Wheeler',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.primary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -672,7 +759,6 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
           ),
         ),
         const SizedBox(height: 14),
-
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -710,7 +796,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 12,
-                          color: isSelected ? Colors.white : AppTheme.textPrimary,
+                          color:
+                              isSelected ? Colors.white : AppTheme.textPrimary,
                         ),
                       ),
                       selected: isSelected,
@@ -724,11 +811,11 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
           ),
         ),
         const SizedBox(height: 16),
-
         if (isInspecting)
           const Padding(
             padding: EdgeInsets.all(28),
-            child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
+            child: Center(
+                child: CircularProgressIndicator(color: AppTheme.primary)),
           )
         else if (inspectionData != null)
           _buildInspectionDossier(),
@@ -799,8 +886,9 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                   child: QrImageView(
                     data: json.encode({
                       'vehicleNo': inspectedVehicle ?? '',
-                      'signal':
-                          hasExpired ? 'RED' : (hasExpiring ? 'YELLOW' : 'GREEN'),
+                      'signal': hasExpired
+                          ? 'RED'
+                          : (hasExpiring ? 'YELLOW' : 'GREEN'),
                     }),
                     version: QrVersions.auto,
                     size: 52,
@@ -890,13 +978,15 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                           (v['driver_name'] ?? '').toString().toLowerCase() ==
                           selectedDriverPerson.toLowerCase(),
                     )
-                        ? availableVehicles.firstWhere(
-                            (v) =>
-                                (v['driver_name'] ?? '')
-                                    .toString()
-                                    .toLowerCase() ==
-                                selectedDriverPerson.toLowerCase(),
-                          )['driver_name']?.toString()
+                        ? availableVehicles
+                            .firstWhere(
+                              (v) =>
+                                  (v['driver_name'] ?? '')
+                                      .toString()
+                                      .toLowerCase() ==
+                                  selectedDriverPerson.toLowerCase(),
+                            )['driver_name']
+                            ?.toString()
                         : availableVehicles.first['driver_name']?.toString(),
                     items: availableVehicles.map<DropdownMenuItem<String>>((v) {
                       final dName = v['driver_name']?.toString() ?? 'Driver';
@@ -934,9 +1024,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: faceError
-                          ? AppTheme.statusRed
-                          : AppTheme.statusGreen,
+                      color:
+                          faceError ? AppTheme.statusRed : AppTheme.statusGreen,
                     ),
                   ),
                 ],
@@ -955,8 +1044,8 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
           ),
           const SizedBox(height: 8),
           ...inspectionDocs.map((d) {
-            final valid = d['status'] == 'valid' &&
-                d['admin_status'] != 'rejected';
+            final valid =
+                d['status'] == 'valid' && d['admin_status'] != 'rejected';
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
               child: Row(

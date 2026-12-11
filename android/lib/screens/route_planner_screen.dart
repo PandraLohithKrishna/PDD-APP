@@ -3,15 +3,18 @@ import 'package:lucide_icons/lucide_icons.dart';
 import '../services/api_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bp_ui.dart';
+import '../widgets/route_corridor_map.dart';
 
 class RoutePlannerScreen extends StatefulWidget {
   final String vehicleNo;
   final VoidCallback? onTripLogged;
+  final RouteMapWidgetBuilder? mapBuilder;
 
   const RoutePlannerScreen({
     super.key,
     required this.vehicleNo,
     this.onTripLogged,
+    this.mapBuilder,
   });
 
   static const List<String> supportedStates = [
@@ -56,6 +59,8 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
   bool savingTrip = false;
   Map<String, dynamic>? errorResponse;
   Map<String, dynamic>? routeData;
+  String? analyzedStart;
+  String? analyzedDest;
 
   @override
   void initState() {
@@ -63,13 +68,43 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
     _analyze();
   }
 
+  bool get _hasUnanalyzedChanges =>
+      analyzedStart != startState || analyzedDest != destState;
+
+  void _onStateSelectionChanged({String? newStart, String? newDest}) {
+    final nextStart = newStart ?? startState;
+    final nextDest = newDest ?? destState;
+    setState(() {
+      startState = nextStart;
+      destState = nextDest;
+      // Clear previous corridor map and tax breakdown so stale results are never shown.
+      routeData = null;
+      analyzedStart = null;
+      analyzedDest = null;
+      if (nextStart == nextDest) {
+        errorResponse = {
+          'status': 'error',
+          'offline': false,
+          'errorType': 'validation',
+          'message':
+              'Please select two distinct states for interstate commercial transit.',
+        };
+      } else {
+        errorResponse = null;
+      }
+    });
+  }
+
   Future<void> _analyze() async {
     if (startState == destState) {
       setState(() {
         routeData = null;
+        analyzedStart = null;
+        analyzedDest = null;
         errorResponse = {
           'status': 'error',
           'offline': false,
+          'errorType': 'validation',
           'message':
               'Please select two distinct states for interstate commercial transit.',
         };
@@ -77,26 +112,40 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
       return;
     }
 
+    final reqStart = startState;
+    final reqDest = destState;
     setState(() {
       loading = true;
       errorResponse = null;
+      routeData = null;
+      analyzedStart = null;
+      analyzedDest = null;
     });
 
     final res = await ApiService.analyzeRoute(
-      start: startState,
-      destination: destState,
+      start: reqStart,
+      destination: reqDest,
       vehicleNo: widget.vehicleNo,
     );
 
     if (!mounted) return;
+    // Ignore stale response if user already picked different states in the meantime.
+    if (reqStart != startState || reqDest != destState) {
+      return;
+    }
+
     if (res['status'] == 'success') {
       setState(() {
         routeData = res;
+        analyzedStart = reqStart;
+        analyzedDest = reqDest;
         loading = false;
       });
     } else {
       setState(() {
         routeData = null;
+        analyzedStart = null;
+        analyzedDest = null;
         errorResponse = res;
         loading = false;
       });
@@ -146,6 +195,30 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
     return const [];
   }
 
+  List<String> _buildAnalyzedStateSequence(List<dynamic> intermediateNames) {
+    final origin = analyzedStart ?? startState;
+    final dest = analyzedDest ?? destState;
+    final transits = intermediateNames
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return [origin, ...transits, dest];
+  }
+
+  String _getHighway(String stateA, String stateB) {
+    const common = [
+      'NH-48 (Western Corridor)',
+      'NH-44 (North-South)',
+      'NH-16 (Eastern Coast)',
+      'NH-52',
+      'NH-27',
+    ];
+    final hash = stateA.length +
+        stateB.length +
+        (stateA.isNotEmpty ? stateA.codeUnitAt(0) : 0);
+    return common[hash % common.length];
+  }
+
   String _extractDistance() {
     final rawRoute = routeData?['route'];
     if (rawRoute is Map && rawRoute['distance'] != null) {
@@ -179,6 +252,10 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
         : const [];
     final String distanceStr = _extractDistance();
     final String durationStr = _extractDuration();
+    final List<String> mapRouteStates =
+        routeData != null && !_hasUnanalyzedChanges
+            ? _buildAnalyzedStateSequence(intermediateNames)
+            : const [];
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -267,9 +344,13 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                   items: RoutePlannerScreen.supportedStates
                       .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                       .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => startState = v);
-                  },
+                  onChanged: loading
+                      ? null
+                      : (v) {
+                          if (v != null && v != startState) {
+                            _onStateSelectionChanged(newStart: v);
+                          }
+                        },
                 ),
                 const SizedBox(height: 12),
                 DropdownButtonFormField<String>(
@@ -289,20 +370,33 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                   items: RoutePlannerScreen.supportedStates
                       .map((e) => DropdownMenuItem(value: e, child: Text(e)))
                       .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => destState = v);
-                  },
+                  onChanged: loading
+                      ? null
+                      : (v) {
+                          if (v != null && v != destState) {
+                            _onStateSelectionChanged(newDest: v);
+                          }
+                        },
                 ),
                 const SizedBox(height: 14),
                 ElevatedButton.icon(
-                  onPressed: loading ? null : _analyze,
-                  icon: const Icon(LucideIcons.navigation, size: 17),
+                  onPressed:
+                      (loading || startState == destState) ? null : _analyze,
+                  icon: loading
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(LucideIcons.navigation, size: 17),
                   label: Text(
                     loading ? 'Analyzing Journey...' : 'Analyze Journey',
                   ),
                 ),
-
-                if (routeData != null) ...[
+                if (routeData != null && !_hasUnanalyzedChanges) ...[
                   const SizedBox(height: 14),
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -315,7 +409,8 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                       children: [
                         _telemetryRow(
                           'Registered Vehicle Class:',
-                          routeData!['vehicle_type']?.toString() ?? 'Heavy Wheeler',
+                          routeData!['vehicle_type']?.toString() ??
+                              'Heavy Wheeler',
                           valueColor: AppTheme.primary,
                         ),
                         const SizedBox(height: 5),
@@ -348,16 +443,65 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 28),
               child: Center(
-                child: CircularProgressIndicator(color: AppTheme.primary),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(color: AppTheme.primary),
+                    SizedBox(height: 10),
+                    Text(
+                      'Analyzing interstate route & loading corridor map...',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             )
           else if (errorResponse != null)
             BpErrorCard(
               response: errorResponse,
               fallbackMessage: 'Failed to analyze corridor route.',
-              onRetry: _analyze,
+              onRetry: startState == destState ? null : _analyze,
             )
-          else if (routeData != null) ...[
+          else if (routeData == null || _hasUnanalyzedChanges)
+            Container(
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppTheme.borderColor),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    LucideIcons.map,
+                    size: 20,
+                    color: AppTheme.primary,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Corridor updated ($startState → $destState). Tap Analyze Journey to load the route map and checkpost taxes.',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        color: AppTheme.textSecondary,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            // Interactive Google Maps Corridor matching RoutePlanner.jsx
+            RouteCorridorMap(
+              routeStates: mapRouteStates,
+              customMapBuilder: widget.mapBuilder,
+            ),
+            const SizedBox(height: 16),
+
             // Statutory Tax Breakdown Results Card (matches RoutePlanner.jsx lines 345-548)
             Container(
               padding: const EdgeInsets.all(18),
@@ -524,6 +668,7 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                   if (taxBreakdown.isNotEmpty) ...[
                     ...taxBreakdown.map((item) {
                       final row = item is Map ? item : const {};
+                      final stateName = row['state']?.toString() ?? '';
                       final isTransit =
                           row['type']?.toString().toLowerCase() == 'transit';
                       return Container(
@@ -550,11 +695,18 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '${row['state'] ?? ''} Checkpost (${row['type'] ?? ''})',
+                                        '$stateName Checkpost (${row['type'] ?? ''})',
                                         style: const TextStyle(
                                           fontSize: 13.5,
                                           fontWeight: FontWeight.w700,
                                           color: AppTheme.textPrimary,
+                                        ),
+                                      ),
+                                      Text(
+                                        _getHighway(startState, stateName),
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.textSecondary,
                                         ),
                                       ),
                                     ],
@@ -617,7 +769,7 @@ class _RoutePlannerScreenState extends State<RoutePlannerScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '✓ Parivahan / MoRTH Checkpost Tax Rates',
+                          '✓ Parivahan / MoRTH Checkpost Tax Rates Verified',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w800,

@@ -61,7 +61,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     if (anyUnauthorized) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Admin session expired or unauthorized. Sign in again.'),
+          content:
+              Text('Admin session expired or unauthorized. Sign in again.'),
           backgroundColor: AppTheme.statusRed,
         ),
       );
@@ -109,7 +110,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          res['message']?.toString() ?? (ok ? 'Action completed.' : 'Action failed.'),
+          res['message']?.toString() ??
+              (ok ? 'Action completed.' : 'Action failed.'),
         ),
         backgroundColor: ok ? AppTheme.statusGreen : AppTheme.statusRed,
       ),
@@ -422,10 +424,14 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             children: [
               _kpi('Total Fleet', '${stats['total_vehicles'] ?? 0}',
                   AppTheme.primary),
-              _kpi('Pending Vehicles',
-                  '${stats['pending_vehicle_approvals'] ?? 0}', AppTheme.statusYellow),
-              _kpi('Pending Docs',
-                  '${stats['pending_document_approvals'] ?? 0}', AppTheme.warmAccent),
+              _kpi(
+                  'Pending Vehicles',
+                  '${stats['pending_vehicle_approvals'] ?? 0}',
+                  AppTheme.statusYellow),
+              _kpi(
+                  'Pending Docs',
+                  '${stats['pending_document_approvals'] ?? 0}',
+                  AppTheme.warmAccent),
               _kpi('Expired Docs', '${stats['expired_documents'] ?? 0}',
                   AppTheme.statusRed),
             ],
@@ -625,7 +631,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   itemBuilder: (_, i) {
                     final d = filtered[i];
                     final adminStatus =
-                        d['admin_status']?.toString().toLowerCase() ?? 'pending';
+                        d['admin_status']?.toString().toLowerCase() ??
+                            'pending';
                     final hasFile = d['file_path'] != null &&
                         d['file_path'].toString().trim().isNotEmpty;
                     return Container(
@@ -788,7 +795,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             border: Border.all(color: AppTheme.borderColor),
           ),
           child: ListTile(
-            leading: const Icon(LucideIcons.scrollText, color: AppTheme.primary),
+            leading:
+                const Icon(LucideIcons.scrollText, color: AppTheme.primary),
             title: Text(
               '${log['action']} • ${log['target_id'] ?? ''}',
               style: const TextStyle(
@@ -799,7 +807,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
             subtitle: Text(
               '${log['details'] ?? ''}\nBy ${log['admin_name'] ?? ''} at ${log['created_at'] ?? ''}',
-              style: const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
+              style:
+                  const TextStyle(fontSize: 11, color: AppTheme.textSecondary),
             ),
           ),
         );

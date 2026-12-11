@@ -1438,10 +1438,18 @@ def _parse_positive_finite_amount(raw_amount):
         return None
     return round(amount, 2)
 
+def _db_error_message(exc):
+    msg = str(exc)
+    if 'Unknown column' in msg:
+        return f"{msg} — run 'python migrate_schema.py' in backend/ to update the database schema."
+    return msg
+
 @app.route('/api/wallet/balance/<vehicle_no>', methods=['GET'])
 @require_driver_vehicle()
 def get_wallet_balance(vehicle_no):
     conn = get_db_connection()
+    if not conn:
+        return jsonify({"error": "Database connection failed"}), 500
     try:
         cursor = conn.cursor(dictionary=True)
         cursor.execute("SELECT id, wallet_balance FROM vehicles WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s", (normalize_plate(vehicle_no),))
@@ -1460,7 +1468,7 @@ def get_wallet_balance(vehicle_no):
             "ledgerMode": "live_gateway" if PAYMENT_WEBHOOK_SECRET else "demo_ledger",
         })
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return jsonify({"error": _db_error_message(e)}), 500
     finally:
         conn.close()
 

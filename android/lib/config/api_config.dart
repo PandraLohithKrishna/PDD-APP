@@ -1,11 +1,13 @@
 import 'package:flutter/foundation.dart';
 
 class ApiConfig {
-  static const String productionBaseUrl = 'https://borderpass-backend.onrender.com/api';
+  static const String productionBaseUrl =
+      'https://borderpass-backend.onrender.com/api';
   static const String emulatorBaseUrl = 'http://10.0.2.2:5000/api';
   static const String localBaseUrl = 'http://localhost:5000/api';
 
-  static const String _dartDefineBaseUrl = String.fromEnvironment('API_BASE_URL');
+  static const String _dartDefineBaseUrl =
+      String.fromEnvironment('API_BASE_URL');
   static const String _dartDefineEnv = String.fromEnvironment('API_ENV');
 
   static String get baseUrl => resolveBaseUrl(

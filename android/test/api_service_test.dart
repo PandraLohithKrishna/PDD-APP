@@ -89,7 +89,8 @@ void main() {
       expect(res['offline'], isFalse);
     });
 
-    test('uploadDocument propagates server error without faking success', () async {
+    test('uploadDocument propagates server error without faking success',
+        () async {
       ApiService.setClientForTesting(
         MockClient.streaming((request, _) async {
           final payload = jsonEncode({'error': 'Expiry date required'});
@@ -257,7 +258,8 @@ void main() {
       ApiService.setClientForTesting(
         MockClient((request) async {
           return http.Response(
-            jsonEncode({'error': 'Administrator authentication token required'}),
+            jsonEncode(
+                {'error': 'Administrator authentication token required'}),
             401,
           );
         }),
@@ -270,7 +272,8 @@ void main() {
   });
 
   group('Driver Bearer Auth', () {
-    test('apiLogin captures driver token and sends Bearer header on driver calls',
+    test(
+        'apiLogin captures driver token and sends Bearer header on driver calls',
         () async {
       ApiService.setClientForTesting(
         MockClient((request) async {
@@ -286,7 +289,8 @@ void main() {
           }
           expect(request.headers['Authorization'], 'Bearer driver.hmac.token');
           return http.Response(
-            jsonEncode({'status': 'success', 'balance': 1200, 'transactions': []}),
+            jsonEncode(
+                {'status': 'success', 'balance': 1200, 'transactions': []}),
             200,
           );
         }),

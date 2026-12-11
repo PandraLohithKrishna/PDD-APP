@@ -134,12 +134,10 @@ class ApiService {
       return const {'reachable': false, 'disabled': true};
     }
     try {
-      final response = await _client
-          .get(
-            Uri.parse('$baseUrl/health'),
-            headers: const {'Accept': 'application/json'},
-          )
-          .timeout(const Duration(seconds: 5));
+      final response = await _client.get(
+        Uri.parse('$baseUrl/health'),
+        headers: const {'Accept': 'application/json'},
+      ).timeout(const Duration(seconds: 5));
       Map<String, dynamic> decoded = {};
       if (response.bodyBytes.isNotEmpty) {
         try {
@@ -153,7 +151,8 @@ class ApiService {
         'statusCode': response.statusCode,
         'baseUrl': baseUrl,
         'modeLabel': ApiConfig.modeLabel,
-        'database': decoded['database']?.toString() ?? (reachable ? 'connected' : 'unknown'),
+        'database': decoded['database']?.toString() ??
+            (reachable ? 'connected' : 'unknown'),
         'message': reachable
             ? 'Backend reachable (${decoded['database'] ?? 'ok'})'
             : 'Backend responded HTTP ${response.statusCode}',
@@ -411,7 +410,8 @@ class ApiService {
     return '$baseUrl/documents/file/$docId';
   }
 
-  static Future<Map<String, dynamic>> getDocumentFileBytes(dynamic docId) async {
+  static Future<Map<String, dynamic>> getDocumentFileBytes(
+      dynamic docId) async {
     try {
       final response = await _client
           .get(
@@ -554,7 +554,8 @@ class ApiService {
     );
   }
 
-  static Future<Map<String, dynamic>> getTransitHistory(String vehicleNo) async {
+  static Future<Map<String, dynamic>> getTransitHistory(
+      String vehicleNo) async {
     final encoded = Uri.encodeComponent(vehicleNo.trim());
     return _get(
       '/trips/$encoded',

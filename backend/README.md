@@ -19,7 +19,7 @@ Both scripts are non-destructive (`CREATE TABLE IF NOT EXISTS`, `SHOW COLUMNS` /
 # 1. Create database & base tables
 python init_db.py
 
-# 2. Apply schema migrations (adds users.password_hash, revoked_tokens, qr_passes, payment_orders, transactions.idempotency_key)
+# 2. Apply schema migrations (adds vehicles.wallet_balance, vehicles.approval_status, users.password_hash, revoked_tokens, qr_passes, payment_orders, transactions.idempotency_key)
 $env:ADMIN_INITIAL_PASSWORD="YourStrongAdminPassword"
 python migrate_schema.py
 ```

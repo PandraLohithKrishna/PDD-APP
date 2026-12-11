@@ -29,7 +29,8 @@ class BpStatusBadge extends StatelessWidget {
         icon: icon,
       );
 
-  factory BpStatusBadge.expiring(String label, {IconData? icon}) => BpStatusBadge(
+  factory BpStatusBadge.expiring(String label, {IconData? icon}) =>
+      BpStatusBadge(
         label: label,
         color: AppTheme.statusYellow,
         backgroundColor: AppTheme.statusYellowBg,
@@ -37,7 +38,8 @@ class BpStatusBadge extends StatelessWidget {
         icon: icon,
       );
 
-  factory BpStatusBadge.expired(String label, {IconData? icon}) => BpStatusBadge(
+  factory BpStatusBadge.expired(String label, {IconData? icon}) =>
+      BpStatusBadge(
         label: label,
         color: AppTheme.statusRed,
         backgroundColor: AppTheme.statusRedBg,
@@ -45,7 +47,8 @@ class BpStatusBadge extends StatelessWidget {
         icon: icon,
       );
 
-  factory BpStatusBadge.pending(String label, {IconData? icon}) => BpStatusBadge(
+  factory BpStatusBadge.pending(String label, {IconData? icon}) =>
+      BpStatusBadge(
         label: label,
         color: AppTheme.statusPending,
         backgroundColor: AppTheme.statusPendingBg,
@@ -100,10 +103,10 @@ class BpErrorCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool isConnection = response?['offline'] == true ||
-        response?['errorType'] == 'connection';
-    final bool isAuth = response?['unauthorized'] == true ||
-        response?['errorType'] == 'auth';
+    final bool isConnection =
+        response?['offline'] == true || response?['errorType'] == 'connection';
+    final bool isAuth =
+        response?['unauthorized'] == true || response?['errorType'] == 'auth';
 
     final String title = isConnection
         ? 'Backend Connection Unavailable'
@@ -224,12 +227,10 @@ class _DebugConnectionDiagnosticState extends State<DebugConnectionDiagnostic> {
     }
 
     final bool reachable = lastHealth?['reachable'] == true;
-    final Color bg = widget.darkSurface
-        ? const Color(0xFF101827)
-        : AppTheme.surfaceSubtle;
-    final Color border = widget.darkSurface
-        ? const Color(0x26E5E9F0)
-        : AppTheme.borderColor;
+    final Color bg =
+        widget.darkSurface ? const Color(0xFF101827) : AppTheme.surfaceSubtle;
+    final Color border =
+        widget.darkSurface ? const Color(0x26E5E9F0) : AppTheme.borderColor;
     final Color fg =
         widget.darkSurface ? const Color(0xFFF8FAFC) : AppTheme.textPrimary;
     final Color sub =
@@ -250,7 +251,9 @@ class _DebugConnectionDiagnosticState extends State<DebugConnectionDiagnostic> {
               Icon(
                 lastHealth == null
                     ? LucideIcons.terminal
-                    : (reachable ? LucideIcons.checkCircle2 : LucideIcons.wifiOff),
+                    : (reachable
+                        ? LucideIcons.checkCircle2
+                        : LucideIcons.wifiOff),
                 size: 14,
                 color: lastHealth == null
                     ? AppTheme.primaryLight
@@ -270,7 +273,8 @@ class _DebugConnectionDiagnosticState extends State<DebugConnectionDiagnostic> {
               TextButton(
                 onPressed: checking ? null : _runCheck,
                 style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                   minimumSize: const Size(0, 26),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),

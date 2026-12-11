@@ -30,7 +30,9 @@ void main() {
       );
     });
 
-    test('explicit API_BASE_URL overrides environment and strips trailing slash', () {
+    test(
+        'explicit API_BASE_URL overrides environment and strips trailing slash',
+        () {
       final url = ApiConfig.resolveBaseUrl(
         explicitUrl: 'https://staging.example.com/api///',
         environment: 'emulator',
@@ -46,7 +48,8 @@ void main() {
       );
     });
 
-    test('supports emulator, local (USB reverse), and prod environment presets', () {
+    test('supports emulator, local (USB reverse), and prod environment presets',
+        () {
       expect(
         ApiConfig.resolveBaseUrl(environment: 'emulator', isRelease: false),
         'http://10.0.2.2:5000/api',

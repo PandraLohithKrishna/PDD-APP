@@ -13,7 +13,8 @@ abstract class SecureVaultBackend {
 }
 
 class MethodChannelSecureVaultBackend implements SecureVaultBackend {
-  static const MethodChannel _channel = MethodChannel('borderpass/secure_vault');
+  static const MethodChannel _channel =
+      MethodChannel('borderpass/secure_vault');
 
   @override
   Future<void> putSecret(String key, String value) async {
@@ -39,7 +40,8 @@ class MethodChannelSecureVaultBackend implements SecureVaultBackend {
   }
 
   @override
-  Future<void> writeDocFile(String userScope, String docKey, Uint8List bytes) async {
+  Future<void> writeDocFile(
+      String userScope, String docKey, Uint8List bytes) async {
     await _channel.invokeMethod('writeDocFile', {
       'userScope': userScope,
       'docKey': docKey,
@@ -119,11 +121,13 @@ class InMemoryEncryptedVaultBackend implements SecureVaultBackend {
   }
 
   @override
-  Future<void> writeDocFile(String userScope, String docKey, Uint8List bytes) async {
+  Future<void> writeDocFile(
+      String userScope, String docKey, Uint8List bytes) async {
     if (userScope.trim().isEmpty) {
       throw ArgumentError('userScope must not be empty');
     }
-    final bucket = _scopedDocs.putIfAbsent(userScope, () => <String, Uint8List>{});
+    final bucket =
+        _scopedDocs.putIfAbsent(userScope, () => <String, Uint8List>{});
     bucket[docKey] = _xorSeal(bytes);
   }
 
@@ -191,6 +195,50 @@ class SecureVault {
 
   static Future<void> clearUserDocuments(String userScope) =>
       _backend.clearUserDocs(userScope);
+
+  static String _metaDocKey(String vehicleNo) {
+    final clean =
+        vehicleNo.trim().toUpperCase().replaceAll(RegExp(r'\s+'), '_');
+    return 'meta_$clean';
+  }
+
+  static Future<void> saveDocumentMetadata({
+    required String userScope,
+    required String vehicleNo,
+    required List<Map<String, dynamic>> documents,
+  }) async {
+    if (userScope.trim().isEmpty || vehicleNo.trim().isEmpty) return;
+    final payload = utf8.encode(jsonEncode(documents));
+    await _backend.writeDocFile(
+      userScope,
+      _metaDocKey(vehicleNo),
+      Uint8List.fromList(payload),
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>?> readDocumentMetadata({
+    required String userScope,
+    required String vehicleNo,
+  }) async {
+    if (userScope.trim().isEmpty || vehicleNo.trim().isEmpty) return null;
+    final bytes = await _backend.readDocFile(
+      userScope,
+      _metaDocKey(vehicleNo),
+    );
+    if (bytes == null || bytes.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      if (decoded is List) {
+        return decoded
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+    } catch (_) {
+      return null;
+    }
+    return null;
+  }
 
   static Future<void> clearSessionAndFiles() async {
     final activeScope = await readUserScope();

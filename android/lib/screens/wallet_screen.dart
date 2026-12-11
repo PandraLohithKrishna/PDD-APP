@@ -132,8 +132,8 @@ class _WalletScreenState extends State<WalletScreen> {
                   : () async {
                       final amount = double.tryParse(amountCtrl.text.trim());
                       if (amount == null || amount <= 0) {
-                        setModalState(
-                            () => dialogError = 'Enter a valid positive amount.');
+                        setModalState(() =>
+                            dialogError = 'Enter a valid positive amount.');
                         return;
                       }
                       setModalState(() {
@@ -162,7 +162,8 @@ class _WalletScreenState extends State<WalletScreen> {
                         await _fetchWallet();
                       } else {
                         setModalState(() => dialogError =
-                            res['message']?.toString() ?? 'Demo credit failed.');
+                            res['message']?.toString() ??
+                                'Demo credit failed.');
                       }
                     },
               child: submitting

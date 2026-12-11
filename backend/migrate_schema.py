@@ -124,7 +124,12 @@ def run_migrations():
             )
         ''')
 
-        # 5. Users password_hash column (never plaintext)
+        # 5. Users required columns (never plaintext passwords)
+        if not _column_exists(cursor, 'users', 'identity_status'):
+            cursor.execute(
+                "ALTER TABLE users ADD COLUMN identity_status ENUM('verified', 'pending', 'unverified') DEFAULT 'verified'"
+            )
+            print("Added identity_status to users table.")
         if not _column_exists(cursor, 'users', 'password_hash'):
             cursor.execute("ALTER TABLE users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL")
             print("Added password_hash to users table.")
@@ -139,10 +144,23 @@ def run_migrations():
             )
             print("Added uniq_txn_idempotency index to transactions table.")
 
-        # 7. Vehicles approval_status column
+        # 7. Vehicles required columns (wallet_balance & approval_status)
+        if not _column_exists(cursor, 'vehicles', 'wallet_balance'):
+            cursor.execute(
+                "ALTER TABLE vehicles ADD COLUMN wallet_balance DECIMAL(10,2) NOT NULL DEFAULT 0.00"
+            )
+            cursor.execute(
+                "UPDATE vehicles SET wallet_balance = 0.00 WHERE wallet_balance IS NULL"
+            )
+            print("Added wallet_balance (DEFAULT 0.00) to vehicles table.")
         if not _column_exists(cursor, 'vehicles', 'approval_status'):
             cursor.execute("ALTER TABLE vehicles ADD COLUMN approval_status VARCHAR(20) DEFAULT 'approved'")
             print("Added approval_status to vehicles table.")
+
+        # 8. Trips required columns
+        if not _column_exists(cursor, 'trips', 'total_tax'):
+            cursor.execute("ALTER TABLE trips ADD COLUMN total_tax DECIMAL(10,2) NOT NULL DEFAULT 0.00")
+            print("Added total_tax (DEFAULT 0.00) to trips table.")
 
         # 8. Documents columns required by upload & admin verification workflows
         doc_columns = [

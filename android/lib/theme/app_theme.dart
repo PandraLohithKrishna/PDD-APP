@@ -59,8 +59,10 @@ class AppTheme {
         error: statusRed,
       ),
       textTheme: const TextTheme(
-        displayLarge: TextStyle(color: textPrimary, fontWeight: FontWeight.w800),
-        displayMedium: TextStyle(color: textPrimary, fontWeight: FontWeight.w800),
+        displayLarge:
+            TextStyle(color: textPrimary, fontWeight: FontWeight.w800),
+        displayMedium:
+            TextStyle(color: textPrimary, fontWeight: FontWeight.w800),
         bodyLarge: TextStyle(color: textPrimary),
         bodyMedium: TextStyle(color: textSecondary),
       ),

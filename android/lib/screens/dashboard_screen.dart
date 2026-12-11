@@ -62,10 +62,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
       setState(() {
         compliance = compRes;
         documents = rawDocs is List
-            ? rawDocs.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            ? rawDocs
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
             : [];
         taxAnalytics = rawAnalytics is List
-            ? rawAnalytics.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+            ? rawAnalytics
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList()
             : [];
         recentTrips = rawTrips is List
             ? rawTrips
@@ -235,8 +241,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         isClear
                             ? BpStatusBadge.valid('Cleared For Transit')
                             : isExpired
-                                ? BpStatusBadge.expired('Action Required: Expired')
-                                : BpStatusBadge.expiring('Caution: Expiring Soon'),
+                                ? BpStatusBadge.expired(
+                                    'Action Required: Expired')
+                                : BpStatusBadge.expiring(
+                                    'Caution: Expiring Soon'),
                       ],
                     ),
                     const SizedBox(height: 12),
@@ -302,7 +310,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 children: [
                   const Row(
                     children: [
-                      Icon(LucideIcons.truck, size: 17, color: AppTheme.primary),
+                      Icon(LucideIcons.truck,
+                          size: 17, color: AppTheme.primary),
                       SizedBox(width: 8),
                       Text(
                         'Vehicle Specifications',
@@ -315,7 +324,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
-                  _specRow('Registration Number', widget.vehicleNo, monospace: true),
+                  _specRow('Registration Number', widget.vehicleNo,
+                      monospace: true),
                   _specRow(
                     'Classification',
                     vehicleType,
@@ -383,15 +393,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(height: 4),
                   const Text(
                     'Historical audit of state border road taxes and highway ledger debits.',
-                    style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+                    style:
+                        TextStyle(fontSize: 12, color: AppTheme.textSecondary),
                   ),
                   const SizedBox(height: 10),
                   const Wrap(
                     spacing: 16,
                     runSpacing: 4,
                     children: [
-                      _LegendDot(color: AppTheme.primary, label: 'State Border Tax'),
-                      _LegendDot(color: AppTheme.secondary, label: 'Toll Charges'),
+                      _LegendDot(
+                          color: AppTheme.primary, label: 'State Border Tax'),
+                      _LegendDot(
+                          color: AppTheme.secondary, label: 'Toll Charges'),
                     ],
                   ),
                   const SizedBox(height: 16),
@@ -434,7 +447,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     return Padding(
                                       padding: const EdgeInsets.only(top: 6),
                                       child: Text(
-                                        chartRows[idx]['month']?.toString() ?? '',
+                                        chartRows[idx]['month']?.toString() ??
+                                            '',
                                         style: const TextStyle(
                                           fontSize: 10.5,
                                           fontWeight: FontWeight.w600,
@@ -537,12 +551,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   if (documents.isEmpty)
                     const Text(
                       'No certificates uploaded yet.',
-                      style: TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+                      style: TextStyle(
+                          fontSize: 12.5, color: AppTheme.textSecondary),
                     )
                   else
                     ...documents.take(5).map((doc) {
                       final adminStatus =
-                          doc['admin_status']?.toString().toLowerCase() ?? 'approved';
+                          doc['admin_status']?.toString().toLowerCase() ??
+                              'approved';
                       final validity =
                           doc['status']?.toString().toLowerCase() ?? 'valid';
                       BpStatusBadge badge;
@@ -577,7 +593,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    (doc['name'] ?? doc['type'] ?? 'Certificate')
+                                    (doc['name'] ??
+                                            doc['type'] ??
+                                            'Certificate')
                                         .toString(),
                                     style: const TextStyle(
                                       fontSize: 13,
@@ -750,7 +768,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           Text(
             '$label:',
-            style: const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
+            style:
+                const TextStyle(fontSize: 12.5, color: AppTheme.textSecondary),
           ),
           const SizedBox(width: 12),
           Flexible(

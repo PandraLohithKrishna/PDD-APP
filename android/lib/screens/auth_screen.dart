@@ -641,7 +641,9 @@ class _AuthScreenState extends State<AuthScreen> {
           label: Text(
             loading
                 ? 'Authenticating...'
-                : (isLogin ? 'Sign In to Driver Fleet' : 'Register & Enter Fleet'),
+                : (isLogin
+                    ? 'Sign In to Driver Fleet'
+                    : 'Register & Enter Fleet'),
             style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w800),
           ),
         ),

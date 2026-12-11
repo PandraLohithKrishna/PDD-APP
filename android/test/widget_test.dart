@@ -12,6 +12,7 @@ import 'package:bpass/screens/transit_history_screen.dart';
 import 'package:bpass/screens/wallet_screen.dart';
 import 'package:bpass/services/api_service.dart';
 import 'package:bpass/services/secure_vault.dart';
+import 'package:bpass/widgets/route_corridor_map.dart';
 
 void main() {
   setUp(() {
@@ -24,7 +25,8 @@ void main() {
     SecureVault.resetBackend();
   });
 
-  testWidgets('AuthScreen renders Driver and Admin portals without hardcoded secrets',
+  testWidgets(
+      'AuthScreen renders Driver and Admin portals without hardcoded secrets',
       (WidgetTester tester) async {
     await tester.pumpWidget(const BPassApp());
 
@@ -68,7 +70,8 @@ void main() {
     expect(find.text('Administrator Session Required'), findsOneWidget);
   });
 
-  testWidgets('MainScaffold opens AdminDashboardScreen only when adminToken present',
+  testWidgets(
+      'MainScaffold opens AdminDashboardScreen only when adminToken present',
       (WidgetTester tester) async {
     ApiService.setAdminToken('test-hmac-token');
     ApiService.setClientForTesting(
@@ -112,7 +115,8 @@ void main() {
     expect(find.text('Total Fleet'), findsOneWidget);
   });
 
-  testWidgets('RoutePlannerScreen parses backend route object, distance, transit states, and acts',
+  testWidgets(
+      'RoutePlannerScreen parses backend route object, distance, transit states, and acts',
       (WidgetTester tester) async {
     ApiService.setClientForTesting(
       MockClient((request) async {
@@ -180,15 +184,18 @@ void main() {
     expect(find.text('Maharashtra Motor Vehicles Tax Act'), findsOneWidget);
   });
 
-  testWidgets('DocumentsScreen renders all 5 website categories including PUC and Fitness',
+  testWidgets(
+      'DocumentsScreen renders all 5 website categories including PUC and Fitness',
       (WidgetTester tester) async {
-    expect(DocumentsScreen.supportedCategories, containsAll([
-      'Vehicle RC',
-      'Insurance Policy',
-      'National Permit',
-      'Pollution Under Control (PUC)',
-      'Fitness Certificate',
-    ]));
+    expect(
+        DocumentsScreen.supportedCategories,
+        containsAll([
+          'Vehicle RC',
+          'Insurance Policy',
+          'National Permit',
+          'Pollution Under Control (PUC)',
+          'Fitness Certificate',
+        ]));
 
     ApiService.setClientForTesting(
       MockClient((request) async {
@@ -237,7 +244,8 @@ void main() {
     expect(find.text('View File'), findsNWidgets(2));
   });
 
-  testWidgets('QRScannerScreen renders Driver B-Pass Card with 5 compliance nodes and handles fresh pass issuance',
+  testWidgets(
+      'QRScannerScreen renders Driver B-Pass Card with 5 compliance nodes and handles fresh pass issuance',
       (WidgetTester tester) async {
     ApiService.setClientForTesting(
       MockClient((request) async {
@@ -258,8 +266,18 @@ void main() {
             jsonEncode({
               'status': 'success',
               'documents': [
-                {'name': 'Vehicle RC', 'status': 'valid', 'admin_status': 'approved', 'expiry': '2029-01-01'},
-                {'name': 'Pollution Under Control (PUC)', 'status': 'expiring', 'admin_status': 'approved', 'expiry': '2026-12-20'},
+                {
+                  'name': 'Vehicle RC',
+                  'status': 'valid',
+                  'admin_status': 'approved',
+                  'expiry': '2029-01-01'
+                },
+                {
+                  'name': 'Pollution Under Control (PUC)',
+                  'status': 'expiring',
+                  'admin_status': 'approved',
+                  'expiry': '2026-12-20'
+                },
               ],
             }),
             200,
@@ -271,7 +289,8 @@ void main() {
             200,
           );
         }
-        return http.Response(jsonEncode({'status': 'success', 'vehicles': []}), 200);
+        return http.Response(
+            jsonEncode({'status': 'success', 'vehicles': []}), 200);
       }),
     );
 
@@ -291,7 +310,8 @@ void main() {
     await tester.tap(find.text('Issue Fresh Single-Use QR'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Issued fresh single-use QR pass (5-min expiry).'), findsOneWidget);
+    expect(find.text('Issued fresh single-use QR pass (5-min expiry).'),
+        findsOneWidget);
   });
 
   testWidgets('WalletScreen and TransitHistoryScreen display live API data',
@@ -360,5 +380,158 @@ void main() {
     expect(find.text('Gujarat -> Tripura'), findsOneWidget);
     expect(find.text('₹7400'), findsNWidgets(2));
     expect(find.text('Transit via: Assam'), findsOneWidget);
+  });
+
+  test('buildGoogleMapsEmbedUrl matches website embed URL format', () {
+    expect(
+      buildGoogleMapsEmbedUrl(const []),
+      'https://maps.google.com/maps?q=India&t=m&hl=en&output=embed',
+    );
+    expect(
+      buildGoogleMapsEmbedUrl(const ['Gujarat']),
+      'https://maps.google.com/maps?q=Gujarat%2C%20India&t=m&hl=en&output=embed',
+    );
+    expect(
+      buildGoogleMapsEmbedUrl(
+          const ['Gujarat', 'Madhya Pradesh', 'Maharashtra']),
+      'https://maps.google.com/maps?saddr=Gujarat%2C%20India&daddr=Madhya%20Pradesh%2C%20India+to:Maharashtra%2C%20India&t=m&hl=en&output=embed',
+    );
+  });
+
+  testWidgets(
+      'RoutePlannerScreen displays corridor map and clears stale map on state change',
+      (WidgetTester tester) async {
+    int analyzeCount = 0;
+    ApiService.setClientForTesting(
+      MockClient((request) async {
+        analyzeCount++;
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        final dest = body['destination']?.toString() ?? 'Maharashtra';
+        final inter =
+            dest == 'Kerala' ? ['Karnataka', 'Tamil Nadu'] : ['Madhya Pradesh'];
+        final payload = jsonEncode({
+          'status': 'success',
+          'total_tax': dest == 'Kerala' ? 6100 : 3200,
+          'vehicle_type': 'Heavy Wheeler',
+          'intermediate_states': inter,
+          'route': {
+            'distance': '1,200 km',
+            'duration': '16 hrs',
+            'states': [
+              {
+                'name': body['start'],
+                'type': 'Origin',
+                'status': 'green',
+                'tax': 'Paid'
+              },
+              {
+                'name': dest,
+                'type': 'Destination',
+                'status': 'red',
+                'tax': '₹3,200'
+              },
+            ],
+          },
+          'tax_breakdown': [
+            {
+              'state': dest,
+              'tax': dest == 'Kerala' ? 6100 : 3200,
+              'type': 'Destination',
+              'act': '$dest MV Tax Act',
+            },
+          ],
+        });
+        return http.Response.bytes(
+          utf8.encode(payload),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RoutePlannerScreen(
+            vehicleNo: 'MH 01 AB 1234',
+            mapBuilder: (_, embedUrl, routeStates) => Text('MAP:$embedUrl'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(analyzeCount, 1);
+    expect(
+        find.textContaining('MAP:https://maps.google.com/maps?saddr=Gujarat'),
+        findsOneWidget);
+    expect(find.text('Maharashtra MV Tax Act'), findsOneWidget);
+
+    // Change Destination state to Kerala -> stale map & tax breakdown must disappear immediately.
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Kerala').last);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('MAP:'), findsNothing);
+    expect(find.text('Maharashtra MV Tax Act'), findsNothing);
+    expect(find.textContaining('Tap Analyze Journey to load the route map'),
+        findsOneWidget);
+
+    // Tap Analyze Journey -> updates both map URL and breakdown for Kerala.
+    await tester.tap(find.text('Analyze Journey'));
+    await tester.pumpAndSettle();
+
+    expect(analyzeCount, 2);
+    expect(find.textContaining('Kerala%2C%20India'), findsOneWidget);
+    expect(find.text('Kerala MV Tax Act'), findsOneWidget);
+  });
+
+  testWidgets(
+      'DocumentsScreen uses encrypted offline metadata when offline, but surfaces 500 errors cleanly',
+      (WidgetTester tester) async {
+    await SecureVault.saveDocumentMetadata(
+      userScope: 'vehicle:MH 01 AB 1234',
+      vehicleNo: 'MH 01 AB 1234',
+      documents: [
+        {
+          'id': 9,
+          'name': 'Vehicle RC',
+          'status': 'valid',
+          'expiry': '2029-11-30',
+          'admin_status': 'approved',
+        },
+      ],
+    );
+
+    // 1. Network unreachable -> offline encrypted metadata fallback renders with notice.
+    ApiService.setClientForTesting(
+      MockClient((_) async => throw Exception('Socket refused')),
+    );
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DocumentsScreen(vehicleNo: 'MH 01 AB 1234'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Offline Vault Active'), findsOneWidget);
+    expect(find.text('2029-11-30'), findsOneWidget);
+
+    // 2. Real HTTP 500 schema/server error -> must NOT be masked as offline success.
+    ApiService.setClientForTesting(
+      MockClient((_) async => http.Response(
+            jsonEncode({
+              'error':
+                  "1054 (42S22): Unknown column 'wallet_balance' in 'field list'"
+            }),
+            500,
+          )),
+    );
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Server Request Error'), findsOneWidget);
+    expect(find.textContaining('1054'), findsOneWidget);
   });
 }

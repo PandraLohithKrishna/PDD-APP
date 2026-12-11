@@ -22,9 +22,11 @@ void main() {
   });
 
   group('SecureVault encryption, isolation, and logout clearing', () {
-    test('stores encrypted document bytes scoped per user and blocks other users',
+    test(
+        'stores encrypted document bytes scoped per user and blocks other users',
         () async {
-      final plainBytes = Uint8List.fromList(utf8.encode('SENSITIVE_RC_PDF_BYTES'));
+      final plainBytes =
+          Uint8List.fromList(utf8.encode('SENSITIVE_RC_PDF_BYTES'));
 
       await SecureVault.cacheDocumentBytes(
         userScope: 'driver:101',
@@ -49,7 +51,8 @@ void main() {
       expect(otherUserRead, isNull);
     });
 
-    test('logout clears auth tokens, revokes server token, and deletes cached docs',
+    test(
+        'logout clears auth tokens, revokes server token, and deletes cached docs',
         () async {
       final plainBytes = Uint8List.fromList(utf8.encode('INSURANCE_SCAN_DATA'));
       var logoutCalled = false;
@@ -92,7 +95,8 @@ void main() {
   });
 
   group('Cold-start session restoration', () {
-    test('restoreServerSession purges revoked/invalid token on HTTP 401', () async {
+    test('restoreServerSession purges revoked/invalid token on HTTP 401',
+        () async {
       await SecureVault.saveSessionCredentials(
         token: 'stale.admin.token',
         userScope: 'admin:1',
@@ -112,7 +116,8 @@ void main() {
       expect(await SecureVault.readAuthToken(), isNull);
     });
 
-    test('restoreServerSession grants admin session only when /auth/me confirms it',
+    test(
+        'restoreServerSession grants admin session only when /auth/me confirms it',
         () async {
       await SecureVault.saveSessionCredentials(
         token: 'valid.admin.token',
@@ -142,6 +147,44 @@ void main() {
       expect(restored, isNotNull);
       expect(restored!['isAdmin'], isTrue);
       expect(ApiService.adminToken, 'valid.admin.token');
+    });
+
+    test(
+        'saveDocumentMetadata encrypts, isolates per user, and clears on logout',
+        () async {
+      final docs = [
+        {
+          'id': 1,
+          'name': 'Vehicle RC',
+          'status': 'valid',
+          'expiry': '2028-01-01'
+        },
+      ];
+
+      await SecureVault.saveDocumentMetadata(
+        userScope: 'driver:101',
+        vehicleNo: 'MH 01 AB 1234',
+        documents: docs,
+      );
+
+      final raw =
+          vault.inspectRawDocCiphertext('driver:101', 'meta_MH_01_AB_1234');
+      expect(raw, isNotNull);
+      expect(utf8.decode(raw!, allowMalformed: true),
+          isNot(contains('Vehicle RC')));
+
+      final ownerRead = await SecureVault.readDocumentMetadata(
+        userScope: 'driver:101',
+        vehicleNo: 'MH 01 AB 1234',
+      );
+      expect(ownerRead, isNotNull);
+      expect(ownerRead!.first['name'], 'Vehicle RC');
+
+      final otherUserRead = await SecureVault.readDocumentMetadata(
+        userScope: 'driver:999',
+        vehicleNo: 'MH 01 AB 1234',
+      );
+      expect(otherUserRead, isNull);
     });
   });
 }
