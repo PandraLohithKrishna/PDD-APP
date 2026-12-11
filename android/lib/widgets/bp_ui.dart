@@ -298,6 +298,25 @@ class _DebugConnectionDiagnosticState extends State<DebugConnectionDiagnostic> {
               color: sub,
             ),
           ),
+          const SizedBox(height: 4),
+          Text(
+            'Precedence: API_ENV=local > API_BASE_URL > API_ENV > default',
+            style: TextStyle(
+              fontSize: 10,
+              color: sub,
+            ),
+          ),
+          if (ApiConfig.hasIgnoredExplicitOverride) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'Note: Explicit API_BASE_URL was ignored because API_ENV=local is active.',
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.warmAccent,
+              ),
+            ),
+          ],
           if (lastHealth != null) ...[
             const SizedBox(height: 4),
             Text(

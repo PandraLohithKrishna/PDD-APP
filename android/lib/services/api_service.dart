@@ -158,14 +158,17 @@ class ApiService {
             : 'Backend responded HTTP ${response.statusCode}',
       };
     } catch (e) {
+      final isLocalUrl =
+          baseUrl.contains('localhost') || baseUrl.contains('127.0.0.1');
+      final hint = isLocalUrl
+          ? 'Connection failed (${e.runtimeType}). Ensure Flask is listening on port 5000 and run adb reverse tcp:5000 tcp:5000 after USB reconnect/reboot.'
+          : 'Connection failed (${e.runtimeType}) targeting $baseUrl.';
       return {
         'reachable': false,
         'baseUrl': baseUrl,
         'modeLabel': ApiConfig.modeLabel,
         'database': 'unreachable',
-        'message': e is TimeoutException
-            ? 'Connection timed out'
-            : 'Connection failed (${e.runtimeType})',
+        'message': e is TimeoutException ? 'Connection timed out' : hint,
       };
     }
   }
