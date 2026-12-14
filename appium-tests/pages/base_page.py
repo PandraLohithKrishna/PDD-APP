@@ -76,7 +76,8 @@ class BasePage:
         target = matches[0] if matches else self.driver.find_elements(AppiumBy.CLASS_NAME, "android.widget.EditText")[fallback_index]
         target.click()
         target.clear()
-        target.send_keys(value)
+        if value:
+            target.send_keys(value)
 
     def hide_keyboard_safe(self) -> None:
         try:

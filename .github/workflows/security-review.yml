@@ -138,6 +138,7 @@ jobs:
   appium-android-e2e:
     name: Appium E2E — Isolated Emulator & UiAutomator2 Scenarios
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     services:
       mysql:
         image: mysql:8.0
@@ -178,36 +179,42 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install Appium, UiAutomator2 & Python Test Dependencies
+      - name: Install Pinned Appium (4.1.0), UiAutomator2 (10.8.5) & Python Dependencies
         run: |
-          npm install -g appium
-          appium driver install uiautomator2
+          npm install -g appium@4.1.0
+          appium driver install uiautomator2@10.8.5
+          echo "Installed Appium version: $(appium --version)"
+          appium driver list --installed
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt -r appium-tests/requirements.txt
 
-      - name: Check Protected E2E Credential Secrets Availability
+      - name: Check Protected E2E Credential & Fixture Secrets Availability
         env:
           BP_TEST_DRIVER_PHONE: ${{ secrets.BP_TEST_DRIVER_PHONE }}
           BP_TEST_DRIVER_PASSWORD: ${{ secrets.BP_TEST_DRIVER_PASSWORD }}
           BP_TEST_ADMIN_USERNAME: ${{ secrets.BP_TEST_ADMIN_USERNAME }}
           BP_TEST_ADMIN_PASSWORD: ${{ secrets.BP_TEST_ADMIN_PASSWORD }}
+          BP_TEST_DRIVER_VEHICLE: ${{ secrets.BP_TEST_DRIVER_VEHICLE }}
+          BP_TEST_PENDING_VEHICLE: ${{ secrets.BP_TEST_PENDING_VEHICLE }}
         run: |
           python3 -c '
-          import os, sys
-          missing = [
-              k for k in (
-                  "BP_TEST_DRIVER_PHONE",
-                  "BP_TEST_DRIVER_PASSWORD",
-                  "BP_TEST_ADMIN_USERNAME",
-                  "BP_TEST_ADMIN_PASSWORD",
-              )
-              if not os.environ.get(k, "").strip()
-          ]
+          import os
+          required = (
+              "BP_TEST_DRIVER_PHONE",
+              "BP_TEST_DRIVER_PASSWORD",
+              "BP_TEST_ADMIN_USERNAME",
+              "BP_TEST_ADMIN_PASSWORD",
+          )
+          optional_fixtures = ("BP_TEST_DRIVER_VEHICLE", "BP_TEST_PENDING_VEHICLE")
+          missing = [k for k in required if not os.environ.get(k, "").strip()]
+          unset_fixtures = [k for k in optional_fixtures if not os.environ.get(k, "").strip()]
           if missing:
               print("BLOCKER: Protected GitHub Actions secrets are not configured: " + ", ".join(missing))
               print("Unauthenticated Appium E2E tests will execute against the emulator, and authenticated E2E tests will fail explicitly rather than skipping.")
           else:
               print("All required protected Appium E2E secrets are configured.")
+          if unset_fixtures:
+              print("INFO: Optional vehicle fixture secrets unset (using synthetic defaults): " + ", ".join(unset_fixtures))
           '
 
       - name: Build Isolated Debug APK
@@ -237,13 +244,18 @@ jobs:
             python appium-tests/seed_e2e_db.py
           fi
 
-      - name: Verify Hardware KVM Availability for Android Emulator
+      - name: Configure KVM Permissions for Android Emulator
         run: |
           if [ -e /dev/kvm ]; then
-            echo "/dev/kvm present — enabling KVM permissions for runner user."
-            echo "KVM group/device permissions ready."
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+            sudo udevadm control --reload-rules || true
+            sudo udevadm trigger --name-match=kvm || true
+            sudo usermod -aG kvm "$USER" || true
+            sudo chmod 0666 /dev/kvm
+            ls -la /dev/kvm
           else
-            echo "WARNING: /dev/kvm is not available on this runner; emulator boot may require software emulation or fail."
+            echo "ERROR: /dev/kvm is not available; Android emulator requires KVM hardware acceleration."
+            exit 1
           fi
 
       - name: Run Live Appium UiAutomator2 E2E Suite on Isolated Android Emulator
@@ -268,7 +280,10 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          force-avd-creation: true
+          emulator-boot-timeout: 1200
+          disable-linux-hw-accel: false
+          emulator-options: -no-snapshot-save -no-snapshot-load -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
             export BORDERPASS_SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
@@ -281,23 +296,43 @@ jobs:
             }
             trap cleanup EXIT
 
+            READY=0
             for i in $(seq 1 30); do
               if curl -fsS http://127.0.0.1:5000/api/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:4723/status >/dev/null 2>&1; then
+                READY=1
                 break
               fi
               sleep 2
             done
+            if [ "$READY" -ne 1 ]; then
+              echo "ERROR: Local backend or Appium failed to reach ready state."
+              echo "--- Backend Log ---"
+              cat /tmp/backend-e2e.log || true
+              echo "--- Appium Log ---"
+              cat /tmp/appium.log || true
+              exit 1
+            fi
 
             adb reverse tcp:5000 tcp:5000 || true
             adb install -r "$ANDROID_APK_PATH"
 
             cd appium-tests
+            set +e
             pytest tests/test_auth_e2e.py \
               tests/test_navigation_and_dashboard_e2e.py \
               tests/test_route_and_documents_e2e.py \
               tests/test_qr_and_ledger_e2e.py \
               tests/test_admin_e2e.py \
               -v --junitxml=appium-e2e-results.xml
+            PYTEST_EXIT=$?
+            set -e
+            if [ "$PYTEST_EXIT" -ne 0 ]; then
+              echo "--- Backend Log (tail) ---"
+              tail -n 60 /tmp/backend-e2e.log || true
+              echo "--- Appium Log (tail) ---"
+              tail -n 60 /tmp/appium.log || true
+              exit "$PYTEST_EXIT"
+            fi
 
       - name: Upload Appium E2E Results & Diagnostics
         if: always()
