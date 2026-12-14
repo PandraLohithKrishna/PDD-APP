@@ -15,17 +15,21 @@ class AuthPage(BasePage):
 
     def switch_to_driver_portal(self) -> None:
         self.tap_text(self.PORTAL_DRIVER)
+        self.find_any(self.MODE_SIGNIN)
 
     def switch_to_admin_portal(self) -> None:
         self.tap_text(self.PORTAL_ADMIN)
+        self.find_any("RTO Officer Sign In")
 
     def open_signup_tab(self) -> None:
         self.switch_to_driver_portal()
         self.tap_text(self.MODE_SIGNUP)
+        self.find_any(self.BTN_DRIVER_SIGNUP)
 
     def open_signin_tab(self) -> None:
         self.switch_to_driver_portal()
         self.tap_text(self.MODE_SIGNIN)
+        self.find_any(self.BTN_DRIVER_SIGNIN)
 
     def login_driver(self, phone: str, password: str, vehicle_no: str = "") -> None:
         self.open_signin_tab()

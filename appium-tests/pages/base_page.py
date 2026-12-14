@@ -1,7 +1,9 @@
 """Shared Appium UiAutomator2 wait, tap, input, and scroll helpers for Flutter."""
 
+import time
+
 from appium.webdriver.common.appiumby import AppiumBy
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import NoSuchElementException, TimeoutException
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
@@ -62,20 +64,46 @@ class BasePage:
             return False
 
     def scroll_to_text(self, text: str) -> None:
+        if self.is_visible(text, timeout=1):
+            return
         escaped = text.replace('"', '\\"')
-        selector = (
-            'new UiScrollable(new UiSelector().scrollable(true))'
-            f'.scrollIntoView(new UiSelector().textContains("{escaped}"))'
-        )
-        self.driver.find_element(AppiumBy.ANDROID_UIAUTOMATOR, selector)
+        for matcher in (
+            f'new UiSelector().textContains("{escaped}")',
+            f'new UiSelector().descriptionContains("{escaped}")',
+        ):
+            selector = f'new UiScrollable(new UiSelector().scrollable(true)).scrollIntoView({matcher})'
+            try:
+                self.driver.find_element(AppiumBy.ANDROID_UIAUTOMATOR, selector)
+                return
+            except NoSuchElementException:
+                continue
+        raise NoSuchElementException(f"Could not scroll to text or content-desc containing '{text}'")
 
-    def enter_field_by_hint_or_index(self, hint_substr: str, value: str, fallback_index: int = 0) -> None:
+    def _locate_edit_field(self, hint_substr: str, fallback_index: int):
         escaped = hint_substr.replace('"', '\\"')
         xpath = f'//android.widget.EditText[contains(@hint, "{escaped}") or contains(@text, "{escaped}")]'
-        matches = self.driver.find_elements(AppiumBy.XPATH, xpath)
-        target = matches[0] if matches else self.driver.find_elements(AppiumBy.CLASS_NAME, "android.widget.EditText")[fallback_index]
+
+        def _finder(drv):
+            matches = drv.find_elements(AppiumBy.XPATH, xpath)
+            if matches:
+                return matches[0]
+            fields = drv.find_elements(AppiumBy.CLASS_NAME, "android.widget.EditText")
+            if len(fields) > fallback_index:
+                return fields[fallback_index]
+            return False
+
+        return self.wait.until(_finder)
+
+    def enter_field_by_hint_or_index(self, hint_substr: str, value: str, fallback_index: int = 0) -> None:
+        target = self._locate_edit_field(hint_substr, fallback_index)
         target.click()
-        target.clear()
+        time.sleep(0.15)
+        target = self._locate_edit_field(hint_substr, fallback_index)
+        current_text = (target.get_attribute("text") or "").strip()
+        hint_text = (target.get_attribute("hint") or "").strip()
+        if current_text and current_text != hint_text:
+            target.clear()
+            time.sleep(0.1)
         if value:
             target.send_keys(value)
 

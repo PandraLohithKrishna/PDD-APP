@@ -51,8 +51,14 @@ def main() -> int:
 
     driver_phone = "".join(ch for ch in os.environ["BP_TEST_DRIVER_PHONE"] if ch.isdigit())[-10:]
     driver_password = os.environ["BP_TEST_DRIVER_PASSWORD"]
-    driver_vehicle = os.environ.get("BP_TEST_DRIVER_VEHICLE", "GJ 08 AS 5432").strip().upper()
-    pending_vehicle = os.environ.get("BP_TEST_PENDING_VEHICLE", "KA 05 TP 2026").strip().upper()
+    driver_vehicle = (os.environ.get("BP_TEST_DRIVER_VEHICLE") or "").strip().upper() or "GJ 08 AS 5432"
+    pending_vehicle = (os.environ.get("BP_TEST_PENDING_VEHICLE") or "").strip().upper() or "KA 05 TP 2026"
+    if driver_vehicle == pending_vehicle:
+        print(
+            f"Driver vehicle '{driver_vehicle}' and pending vehicle '{pending_vehicle}' must be distinct.",
+            file=sys.stderr,
+        )
+        return 1
     admin_username = os.environ["BP_TEST_ADMIN_USERNAME"].strip()
     admin_password = os.environ["BP_TEST_ADMIN_PASSWORD"]
 
