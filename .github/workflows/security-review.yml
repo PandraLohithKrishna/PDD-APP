@@ -1,0 +1,136 @@
+name: Automated Backend Security Review
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      dast_url:
+        description: "Optional staging/dev API base URL for non-destructive DAST probes"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: read
+
+jobs:
+  security-review:
+    name: Backend SAST, Dependency, Secret & Non-Destructive API Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Prepare Scan Directories
+        run: mkdir -p "Vulnerability Test Results/raw-scans"
+
+      - name: Phase 1 & 2 - Auto-Detect Backend Stack & Endpoints
+        id: discover
+        run: |
+          python scripts/security/discover_backend.py --repo . --out "Vulnerability Test Results/raw-scans/discovery.json"
+          STACK=$(python -c "import json; d=json.load(open('Vulnerability Test Results/raw-scans/discovery.json')); print(','.join(d['inventory']['languages']))")
+          echo "languages=$STACK" >> "$GITHUB_OUTPUT"
+          echo "Detected languages: $STACK"
+
+      - name: GitHub Dependency Review (Pull Requests)
+        if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v4
+        continue-on-error: true
+        with:
+          fail-on-severity: critical
+
+      - name: Run Gitleaks Secret Scan
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
+
+      - name: Run Gitleaks CLI for Report Ingestion
+        run: |
+          if command -v gitleaks >/dev/null 2>&1; then
+            gitleaks detect --source . --report-format json --report-path "Vulnerability Test Results/raw-scans/gitleaks.json" --exit-code 0 || true
+          fi
+
+      - name: Run Semgrep SAST Scan
+        run: |
+          python -m pip install --upgrade pip
+          pip install semgrep
+          semgrep scan --config auto --json --output "Vulnerability Test Results/raw-scans/semgrep.json" . || true
+
+      - name: Run Stack-Specific Dependency Audit
+        run: |
+          if [ -f "backend/requirements.txt" ] || [ -f "requirements.txt" ]; then
+            pip install pip-audit
+            REQ_FILE=$( [ -f "backend/requirements.txt" ] && echo "backend/requirements.txt" || echo "requirements.txt" )
+            pip-audit -r "$REQ_FILE" --format json --output "Vulnerability Test Results/raw-scans/pip-audit.json" || true
+          fi
+          if [ -f "package-lock.json" ]; then
+            npm audit --json > "Vulnerability Test Results/raw-scans/npm-audit.json" || true
+          fi
+
+      - name: Run Trivy Filesystem Vulnerability & Secret Scan
+        uses: aquasecurity/trivy-action@0.28.0
+        continue-on-error: true
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          format: "json"
+          output: "Vulnerability Test Results/raw-scans/trivy.json"
+
+      - name: Run Non-Destructive Live DAST (when environment exists)
+        env:
+          INPUT_DAST_URL: ${{ github.event.inputs.dast_url || vars.SECURITY_TEST_API_URL }}
+        run: |
+          TARGET_URL="$INPUT_DAST_URL"
+          BACKEND_PID=""
+          if [ -z "$TARGET_URL" ] && [ -f "backend/app.py" ]; then
+            pip install -r backend/requirements.txt || true
+            export BORDERPASS_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
+            (cd backend && python -c "from app import app; app.run(host='127.0.0.1', port=5000, debug=False)") &
+            BACKEND_PID=$!
+            sleep 3
+            TARGET_URL="http://127.0.0.1:5000"
+          fi
+          echo "DAST_TARGET=$TARGET_URL" >> "$GITHUB_ENV"
+          if [ -n "$TARGET_URL" ]; then
+            python scripts/security/dast_probe.py --base-url "$TARGET_URL" --out "Vulnerability Test Results/raw-scans/dast.json" || true
+          fi
+          if [ -n "$BACKEND_PID" ]; then
+            kill "$BACKEND_PID" || true
+          fi
+
+      - name: Generate Security Reports & Excel Deliverables (Fail only on Critical)
+        run: |
+          python scripts/security/generate_reports.py \
+            --repo . \
+            --out-dir "Vulnerability Test Results" \
+            --dast-json "Vulnerability Test Results/raw-scans/dast.json" \
+            --fail-on-critical
+
+      - name: Publish GitHub Action Summary
+        if: always()
+        run: |
+          if [ -f "Vulnerability Test Results/executive-summary.md" ]; then
+            cat "Vulnerability Test Results/executive-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload Security Assessment Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-review-reports
+          path: Vulnerability Test Results/
+          retention-days: 30
