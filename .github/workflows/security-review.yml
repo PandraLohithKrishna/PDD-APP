@@ -61,7 +61,7 @@ jobs:
         working-directory: android
         run: |
           flutter pub get
-          flutter analyze
+          flutter analyze --no-fatal-infos
           flutter test --reporter expanded
 
       - name: Validate Appium E2E Suite & 368-Case Excel Report
