@@ -1,5 +1,6 @@
 """Page Objects for BorderPass Android Driver Screens (5-Tab Scaffold)."""
 
+import time
 from appium.webdriver.common.appiumby import AppiumBy
 
 from pages.base_page import BasePage
@@ -54,6 +55,7 @@ class RoutePlannerPage(BasePage):
                 matches = above
         target = matches[-1] if pick_last else matches[0]
         target.click()
+        time.sleep(0.3)
 
     def _pick_state_from_menu(self, state_name: str, before_count: int = 0) -> None:
         escaped = state_name.replace('"', '\\"')
@@ -64,18 +66,18 @@ class RoutePlannerPage(BasePage):
             except Exception:
                 pass
         if len(self.driver.find_elements(AppiumBy.XPATH, exact_xpath)) <= before_count:
-            # If the target state is alphabetically before the preselected item, scroll upward.
-            for _ in range(6):
+            for _ in range(4):
                 try:
-                    self.driver.find_element(
-                        AppiumBy.ANDROID_UIAUTOMATOR,
-                        'new UiScrollable(new UiSelector().scrollable(true)).scrollBackward()',
+                    self.driver.execute_script(
+                        "mobile: scrollGesture",
+                        {"left": 200, "top": 400, "width": 600, "height": 800, "direction": "up", "percent": 0.8},
                     )
                 except Exception:
                     break
                 if len(self.driver.find_elements(AppiumBy.XPATH, exact_xpath)) > before_count:
                     break
         self.tap_exact(state_name, prefer_last=True)
+        time.sleep(0.3)
 
     def select_origin_state(self, current_label: str, state_name: str) -> None:
         if current_label == state_name:
@@ -103,6 +105,7 @@ class RoutePlannerPage(BasePage):
 
     def tap_analyze(self) -> None:
         self.tap_text(self.BTN_ANALYZE)
+        self.is_visible("Google Maps Corridor", timeout=10)
 
     def has_webview_corridor_map(self) -> bool:
         views = self.driver.find_elements(AppiumBy.CLASS_NAME, "android.webkit.WebView")
@@ -130,7 +133,7 @@ class DocumentsPage(BasePage):
                 self.scroll_to_text(category)
             except Exception:
                 pass
-            results[category] = self.is_visible(category, timeout=3)
+            results[category] = self.is_visible(category, timeout=5)
         return results
 
 

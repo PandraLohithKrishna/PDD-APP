@@ -1,6 +1,7 @@
 """Page Object for BorderPass RTO Admin Console."""
 
 import re
+import time
 from appium.webdriver.common.appiumby import AppiumBy
 
 from pages.base_page import BasePage
@@ -21,6 +22,7 @@ class AdminDashboardPage(BasePage):
 
     def open_tab(self, tab_name: str) -> None:
         self.tap_tab(tab_name)
+        time.sleep(0.3)
 
     def get_kpi_count(self, label: str) -> int:
         """Read integer KPI count displayed on an Overview KPI card."""
@@ -62,6 +64,7 @@ class AdminDashboardPage(BasePage):
         self.open_tab(self.TAB_DOCS)
         self.find_any("ALL")
         self.tap_exact(chip_label.upper(), prefer_last=False)
+        time.sleep(0.3)
 
     def approve_first_document(self) -> None:
         self.tap_text("Approve")

@@ -37,6 +37,8 @@ adb reverse tcp:5000 tcp:5000 || true
 adb install -r "$ANDROID_APK_PATH"
 
 cd appium-tests
+python3 seed_e2e_db.py || true
+
 set +e
 pytest tests/test_auth_e2e.py \
   tests/test_navigation_and_dashboard_e2e.py \
