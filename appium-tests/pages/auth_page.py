@@ -29,19 +29,22 @@ class AuthPage(BasePage):
 
     def login_driver(self, phone: str, password: str, vehicle_no: str = "") -> None:
         self.open_signin_tab()
-        self.enter_field_by_hint_or_index("9876543210", phone, fallback_index=0)
-        self.enter_field_by_hint_or_index("password", password, fallback_index=1)
+        # AuthScreen field order: 0=mobile ('10-digit mobile number'), 1=plate ('MH 01 AB'), 2=password ('Account password')
+        self.enter_field_by_hint_or_index("10-digit mobile", phone, fallback_index=0)
         if vehicle_no:
-            self.enter_field_by_hint_or_index("GJ 08", vehicle_no, fallback_index=2)
+            self.enter_field_by_hint_or_index("MH 01 AB", vehicle_no, fallback_index=1)
+        self.enter_field_by_hint_or_index("Account password", password, fallback_index=2)
         self.hide_keyboard_safe()
         self.tap_text(self.BTN_DRIVER_SIGNIN)
 
     def signup_driver(self, name: str, phone: str, password: str, vehicle_no: str) -> None:
         self.open_signup_tab()
+        # Signup EditText order: 0=Name, 1=Phone, 2=Plate, 3=Password, 4=Confirm Password
         self.enter_field_by_hint_or_index("Ramesh", name, fallback_index=0)
-        self.enter_field_by_hint_or_index("9876543210", phone, fallback_index=1)
-        self.enter_field_by_hint_or_index("password", password, fallback_index=2)
-        self.enter_field_by_hint_or_index("GJ 08", vehicle_no, fallback_index=3)
+        self.enter_field_by_hint_or_index("10-digit mobile", phone, fallback_index=1)
+        self.enter_field_by_hint_or_index("MH 01 AB", vehicle_no, fallback_index=2)
+        self.enter_field_by_hint_or_index("Account password", password, fallback_index=3)
+        self.enter_field_by_hint_or_index("Re-enter password", password, fallback_index=4)
         self.hide_keyboard_safe()
         self.tap_text(self.BTN_DRIVER_SIGNUP)
 

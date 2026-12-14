@@ -453,6 +453,17 @@ class AdminWorkflowTestCase(unittest.TestCase):
         )
         self.assertEqual(dup_res.status_code, 409)
 
+        # Rejecting expired doc 102 records reason while preserving validity='expired'
+        exp_rej = self.client.post(
+            "/api/admin/documents/102/action",
+            headers=headers,
+            json={"action": "reject", "rejectionReason": "Policy past expiry date"},
+        )
+        self.assertEqual(exp_rej.status_code, 200)
+        self.assertEqual(exp_rej.get_json()["admin_status"], "rejected")
+        self.assertEqual(exp_rej.get_json()["document_status"], "expired")
+        self.assertEqual(exp_rej.get_json()["rejection_reason"], "Policy past expiry date")
+
         # Stats still report 2 expired documents and 0 pending documents
         stats = self.client.get("/api/admin/dashboard/stats", headers=headers).get_json()["stats"]
         self.assertEqual(stats["pending_document_approvals"], 0)
@@ -460,7 +471,10 @@ class AdminWorkflowTestCase(unittest.TestCase):
 
         # Audit logs recorded every document decision
         actions = [log["action"] for log in self.db_state["audit_logs"]]
-        self.assertEqual(actions, ["DOCUMENT_APPROVE", "DOCUMENT_APPROVE", "DOCUMENT_REJECT"])
+        self.assertEqual(
+            actions,
+            ["DOCUMENT_APPROVE", "DOCUMENT_APPROVE", "DOCUMENT_REJECT", "DOCUMENT_REJECT"],
+        )
 
 
 if __name__ == "__main__":

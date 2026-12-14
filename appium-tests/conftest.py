@@ -1,5 +1,6 @@
 """Pytest fixtures and Appium UiAutomator2 session lifecycle."""
 
+import os
 from pathlib import Path
 import sys
 import pytest
@@ -9,6 +10,11 @@ if str(TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(TESTS_ROOT))
 
 import config  # noqa: E402
+
+
+def _require_ci_mode() -> bool:
+    raw = os.environ.get("BP_REQUIRE_E2E_CREDENTIALS", os.environ.get("CI", ""))
+    return raw.strip().lower() in ("1", "true", "yes")
 
 
 @pytest.fixture(scope="session")
@@ -65,7 +71,13 @@ def logged_in_driver(driver):
     from pages.auth_page import AuthPage
 
     if not config.DRIVER_PHONE or not config.DRIVER_PASSWORD:
-        pytest.skip("Set BP_TEST_DRIVER_PHONE and BP_TEST_DRIVER_PASSWORD for authenticated E2E tests.")
+        msg = (
+            "Missing protected driver E2E credentials: configure GitHub Actions secrets "
+            "BP_TEST_DRIVER_PHONE and BP_TEST_DRIVER_PASSWORD (do not hardcode or skip silently)."
+        )
+        if _require_ci_mode():
+            pytest.fail(msg)
+        pytest.skip(msg)
     auth = AuthPage(driver)
     auth.login_driver(config.DRIVER_PHONE, config.DRIVER_PASSWORD, config.DRIVER_VEHICLE)
     return driver
@@ -76,7 +88,13 @@ def logged_in_admin(driver):
     from pages.auth_page import AuthPage
 
     if not config.ADMIN_USERNAME or not config.ADMIN_PASSWORD:
-        pytest.skip("Set BP_TEST_ADMIN_USERNAME and BP_TEST_ADMIN_PASSWORD for admin E2E tests.")
+        msg = (
+            "Missing protected admin E2E credentials: configure GitHub Actions secrets "
+            "BP_TEST_ADMIN_USERNAME and BP_TEST_ADMIN_PASSWORD (do not hardcode or skip silently)."
+        )
+        if _require_ci_mode():
+            pytest.fail(msg)
+        pytest.skip(msg)
     auth = AuthPage(driver)
     auth.login_admin(config.ADMIN_USERNAME, config.ADMIN_PASSWORD)
     return driver

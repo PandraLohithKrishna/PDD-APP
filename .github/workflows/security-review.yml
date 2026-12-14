@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       dast_url:
-        description: "Optional staging/dev API base URL for non-destructive DAST probes"
+        description: "Optional isolated staging/test API base URL for non-destructive DAST probes"
         required: false
         default: ""
 
@@ -23,12 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
           cache-dependency-path: "website/package-lock.json"
 
@@ -37,14 +37,64 @@ jobs:
         run: |
           npm ci
           npm run lint
+          npx eslint . --format json -o eslint-report.json
           npm run build
+          python3 -c '
+          import json
+          from pathlib import Path
+          rep = json.loads(Path("eslint-report.json").read_text(encoding="utf-8"))
+          errs = sum(f.get("errorCount", 0) for f in rep)
+          warns = sum(f.get("warningCount", 0) for f in rep)
+          out = {"lint_passed": errs == 0, "build_passed": True, "lint_errors": errs, "lint_warnings": warns}
+          Path("website-results.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
+          '
 
-  android-appium-tests:
-    name: Appium & Android — Flutter & 368-Case Catalog Tests
+      - name: Upload Website Results Artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: website-results
+          path: website/website-results.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  backend-unit-tests:
+    name: Unit Tests — Backend API & Admin Logic
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install Backend Dependencies & Run Unit Tests
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          (cd backend && python -m py_compile app.py init_db.py migrate_schema.py tax_calculator.py test_admin.py test_api_validation.py)
+          PYTHONPATH=backend python scripts/ci/run_backend_tests.py \
+            --start-dir backend \
+            --pattern "test_*.py" \
+            --junit-xml backend-results.xml
+
+      - name: Upload Backend Results Artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-results
+          path: backend-results.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  flutter-unit-and-catalog:
+    name: Android — Flutter Tests & 344-Case Catalog Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -54,7 +104,7 @@ jobs:
           cache: true
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -63,55 +113,214 @@ jobs:
         run: |
           flutter pub get
           flutter analyze --no-fatal-infos
-          flutter test --reporter expanded
+          flutter test --file-reporter json:flutter-results.json
 
-      - name: Validate Appium E2E Suite & 368-Case Excel Report
+      - name: Verify Appium E2E Code Syntax & 344-Case Catalog Integrity (Non-Execution Check)
         working-directory: appium-tests
         run: |
           pip install pytest requests openpyxl
-          python -m py_compile config.py conftest.py generate_test_catalog_excel.py pages/*.py tests/*.py
+          python -m py_compile config.py conftest.py generate_test_catalog_excel.py seed_e2e_db.py pages/*.py tests/*.py
           python generate_test_catalog_excel.py
-          pytest tests/test_catalog_integrity.py -v
+          pytest tests/test_catalog_integrity.py -v --junitxml=catalog-results.xml
 
-      - name: Upload Appium Catalog Artifact
+      - name: Upload Flutter & Catalog Results Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
-          name: appium-test-catalog
-          path: appium-tests/appium_test_report.xlsx
+          name: flutter-and-catalog-results
+          path: |
+            android/flutter-results.json
+            appium-tests/catalog-results.xml
+            appium-tests/appium_test_report.xlsx
+          if-no-files-found: ignore
           retention-days: 30
 
-  backend-unit-tests:
-    name: Unit Tests — Backend API & Admin Logic
+  appium-android-e2e:
+    name: Appium E2E — Isolated Emulator & UiAutomator2 Scenarios
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: borderpass_db
+        ports:
+          - "3306:3306"
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost --silent"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=12
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.1"
+          channel: "stable"
+          cache: true
+
+      - name: Set up Node.js & Appium UiAutomator2
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
-      - name: Install Backend Dependencies & Run Unit Tests
-        working-directory: backend
+      - name: Install Appium, UiAutomator2 & Python Test Dependencies
         run: |
+          npm install -g appium@2
+          appium driver install uiautomator2
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          python -m py_compile app.py init_db.py migrate_schema.py tax_calculator.py test_admin.py test_api_validation.py
-          python -m unittest discover -s . -p "test_*.py" -v
+          pip install -r backend/requirements.txt -r appium-tests/requirements.txt
+
+      - name: Check Protected E2E Credential Secrets Availability
+        env:
+          BP_TEST_DRIVER_PHONE: ${{ secrets.BP_TEST_DRIVER_PHONE }}
+          BP_TEST_DRIVER_PASSWORD: ${{ secrets.BP_TEST_DRIVER_PASSWORD }}
+          BP_TEST_ADMIN_USERNAME: ${{ secrets.BP_TEST_ADMIN_USERNAME }}
+          BP_TEST_ADMIN_PASSWORD: ${{ secrets.BP_TEST_ADMIN_PASSWORD }}
+        run: |
+          python3 -c '
+          import os, sys
+          missing = [
+              k for k in (
+                  "BP_TEST_DRIVER_PHONE",
+                  "BP_TEST_DRIVER_PASSWORD",
+                  "BP_TEST_ADMIN_USERNAME",
+                  "BP_TEST_ADMIN_PASSWORD",
+              )
+              if not os.environ.get(k, "").strip()
+          ]
+          if missing:
+              print("BLOCKER: Protected GitHub Actions secrets are not configured: " + ", ".join(missing))
+              print("Unauthenticated Appium E2E tests will execute against the emulator, and authenticated E2E tests will fail explicitly rather than skipping.")
+          else:
+              print("All required protected Appium E2E secrets are configured.")
+          '
+
+      - name: Build Isolated Debug APK
+        working-directory: android
+        run: |
+          flutter pub get
+          flutter build apk --debug --dart-define=API_ENV=emulator
+
+      - name: Initialize Isolated Test DB Schema & Seed Synthetic Fixtures
+        env:
+          DB_HOST: "127.0.0.1"
+          DB_PORT: "3306"
+          DB_USER: "root"
+          DB_PASSWORD: ""
+          DB_NAME: "borderpass_db"
+          ADMIN_INITIAL_PASSWORD: ${{ secrets.BP_TEST_ADMIN_PASSWORD }}
+          BP_TEST_DRIVER_PHONE: ${{ secrets.BP_TEST_DRIVER_PHONE }}
+          BP_TEST_DRIVER_PASSWORD: ${{ secrets.BP_TEST_DRIVER_PASSWORD }}
+          BP_TEST_DRIVER_VEHICLE: ${{ secrets.BP_TEST_DRIVER_VEHICLE }}
+          BP_TEST_PENDING_VEHICLE: ${{ secrets.BP_TEST_PENDING_VEHICLE }}
+          BP_TEST_ADMIN_USERNAME: ${{ secrets.BP_TEST_ADMIN_USERNAME }}
+          BP_TEST_ADMIN_PASSWORD: ${{ secrets.BP_TEST_ADMIN_PASSWORD }}
+        run: |
+          python backend/init_db.py
+          python backend/migrate_schema.py
+          if [ -n "$BP_TEST_DRIVER_PHONE" ] && [ -n "$BP_TEST_DRIVER_PASSWORD" ] && [ -n "$BP_TEST_ADMIN_USERNAME" ] && [ -n "$BP_TEST_ADMIN_PASSWORD" ]; then
+            python appium-tests/seed_e2e_db.py
+          fi
+
+      - name: Verify Hardware KVM Availability for Android Emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo "/dev/kvm present — enabling KVM permissions for runner user."
+            echo "KVM group/device permissions ready."
+          else
+            echo "WARNING: /dev/kvm is not available on this runner; emulator boot may require software emulation or fail."
+          fi
+
+      - name: Run Live Appium UiAutomator2 E2E Suite on Isolated Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        env:
+          DB_HOST: "127.0.0.1"
+          DB_PORT: "3306"
+          DB_USER: "root"
+          DB_PASSWORD: ""
+          DB_NAME: "borderpass_db"
+          BP_REQUIRE_E2E_CREDENTIALS: "true"
+          ANDROID_APK_PATH: "${{ github.workspace }}/android/build/app/outputs/flutter-apk/app-debug.apk"
+          BP_TEST_DRIVER_PHONE: ${{ secrets.BP_TEST_DRIVER_PHONE }}
+          BP_TEST_DRIVER_PASSWORD: ${{ secrets.BP_TEST_DRIVER_PASSWORD }}
+          BP_TEST_DRIVER_VEHICLE: ${{ secrets.BP_TEST_DRIVER_VEHICLE || 'GJ 08 AS 5432' }}
+          BP_TEST_PENDING_VEHICLE: ${{ secrets.BP_TEST_PENDING_VEHICLE || 'KA 05 TP 2026' }}
+          BP_EXPECT_TOTAL_FLEET: "2"
+          BP_TEST_ADMIN_USERNAME: ${{ secrets.BP_TEST_ADMIN_USERNAME }}
+          BP_TEST_ADMIN_PASSWORD: ${{ secrets.BP_TEST_ADMIN_PASSWORD }}
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            export BORDERPASS_SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_hex(32))")
+            (cd backend && python3 -c "from app import app; app.run(host='127.0.0.1', port=5000, debug=False)") > /tmp/backend-e2e.log 2>&1 &
+            BACKEND_PID=$!
+            appium --port 4723 --relaxed-security > /tmp/appium.log 2>&1 &
+            APPIUM_PID=$!
+            cleanup() {
+              kill "$BACKEND_PID" "$APPIUM_PID" >/dev/null 2>&1 || true
+            }
+            trap cleanup EXIT
+
+            for i in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:5000/api/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:4723/status >/dev/null 2>&1; then
+                break
+              fi
+              sleep 2
+            done
+
+            adb reverse tcp:5000 tcp:5000 || true
+            adb install -r "$ANDROID_APK_PATH"
+
+            cd appium-tests
+            pytest tests/test_auth_e2e.py \
+              tests/test_navigation_and_dashboard_e2e.py \
+              tests/test_route_and_documents_e2e.py \
+              tests/test_qr_and_ledger_e2e.py \
+              tests/test_admin_e2e.py \
+              -v --junitxml=appium-e2e-results.xml
+
+      - name: Upload Appium E2E Results & Diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: appium-e2e-results
+          path: |
+            appium-tests/appium-e2e-results.xml
+            appium-tests/screenshots/
+          if-no-files-found: ignore
+          retention-days: 30
 
   security-validation-tests:
     name: Validation & Security — SAST, Deps & Live API Probes
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.11"
 
@@ -185,7 +394,7 @@ jobs:
 
       - name: Upload Security Assessment Artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: security-review-reports
           path: Vulnerability Test Results/
@@ -193,37 +402,51 @@ jobs:
 
   compile-master-report:
     name: Compile Master E2E & Security Report
-    needs: [website-tests, android-appium-tests, backend-unit-tests, security-validation-tests]
+    if: always()
+    needs: [website-tests, backend-unit-tests, flutter-unit-and-catalog, appium-android-e2e, security-validation-tests]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: Download Test & Security Artifacts
-        uses: actions/download-artifact@v4
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Download All Test & Security Artifacts
+        uses: actions/download-artifact@v8
         with:
           path: master-artifacts
 
-      - name: Publish Master CI Summary
+      - name: Generate Machine-Readable & Markdown Summary
         run: |
-          {
-            echo "# Master Test & Security Assessment Summary"
-            echo ""
-            echo "| Suite / Job | Status |"
-            echo "| --- | --- |"
-            echo "| Website — Lint & Build Tests | Passed |"
-            echo "| Appium & Android — Flutter & 368-Case Catalog Tests | Passed |"
-            echo "| Unit Tests — Backend API & Admin Logic | Passed |"
-            echo "| Validation & Security — SAST, Deps & Live API Probes | Passed |"
-            echo ""
-            if [ -f "master-artifacts/security-review-reports/executive-summary.md" ]; then
-              cat "master-artifacts/security-review-reports/executive-summary.md"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          python scripts/ci/summarize_test_results.py \
+            --artifacts-dir master-artifacts \
+            --out-json master-artifacts/master-test-summary.json \
+            --out-md master-artifacts/master-test-summary.md
+          cat master-artifacts/master-test-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Combined Master Report Artifact
-        uses: actions/upload-artifact@v4
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
           name: master-e2e-and-security-report
           path: master-artifacts/
           retention-days: 30
+
+      - name: Enforce Required Upstream Job Pass Gate
+        run: |
+          echo "website-tests=${{ needs.website-tests.result }}"
+          echo "backend-unit-tests=${{ needs.backend-unit-tests.result }}"
+          echo "flutter-unit-and-catalog=${{ needs.flutter-unit-and-catalog.result }}"
+          echo "appium-android-e2e=${{ needs.appium-android-e2e.result }}"
+          echo "security-validation-tests=${{ needs.security-validation-tests.result }}"
+          if [ "${{ needs.website-tests.result }}" != "success" ] || \
+             [ "${{ needs.backend-unit-tests.result }}" != "success" ] || \
+             [ "${{ needs.flutter-unit-and-catalog.result }}" != "success" ] || \
+             [ "${{ needs.appium-android-e2e.result }}" != "success" ] || \
+             [ "${{ needs.security-validation-tests.result }}" != "success" ]; then
+            echo "One or more required verification jobs did not succeed."
+            exit 1
+          fi

@@ -40,11 +40,18 @@ class RoutePlannerPage(BasePage):
     BTN_ANALYZE = "Analyze Journey"
 
     def select_origin_state(self, current_label: str, state_name: str) -> None:
+        if current_label == state_name:
+            return
         self.tap_text(current_label)
-        self.scroll_to_text(state_name)
+        try:
+            self.scroll_to_text(state_name)
+        except Exception:
+            pass
         self.tap_text(state_name)
 
     def select_destination_state(self, current_label: str, state_name: str) -> None:
+        if current_label == state_name:
+            return
         matches = self.driver.find_elements(
             AppiumBy.ANDROID_UIAUTOMATOR,
             f'new UiSelector().text("{current_label}")',
@@ -53,7 +60,10 @@ class RoutePlannerPage(BasePage):
             matches[-1].click()
         else:
             self.tap_text(current_label)
-        self.scroll_to_text(state_name)
+        try:
+            self.scroll_to_text(state_name)
+        except Exception:
+            pass
         self.tap_text(state_name)
 
     def tap_analyze(self) -> None:
@@ -112,5 +122,5 @@ class TransitHistoryPage(BasePage):
         self.hide_keyboard_safe()
 
     def select_sort(self, option_label: str) -> None:
-        self.tap_text("Date Newest")
+        self.tap_text("Newest")
         self.tap_text(option_label)
