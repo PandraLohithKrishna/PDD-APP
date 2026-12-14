@@ -37,11 +37,11 @@ class BasePage:
         )
 
     def find_any(self, text: str):
-        """Find element matching visible text or Flutter semantic contentDescription."""
+        """Find element matching visible text, semantic contentDescription, or EditText hint."""
         escaped = text.replace('"', '\\"')
         xpath = (
-            f'//*[@text="{escaped}" or @content-desc="{escaped}" '
-            f'or contains(@text, "{escaped}") or contains(@content-desc, "{escaped}")]'
+            f'//*[@text="{escaped}" or @content-desc="{escaped}" or @hint="{escaped}" '
+            f'or contains(@text, "{escaped}") or contains(@content-desc, "{escaped}") or contains(@hint, "{escaped}")]'
         )
         return self.wait.until(EC.presence_of_element_located((AppiumBy.XPATH, xpath)))
 
@@ -49,11 +49,26 @@ class BasePage:
         el = self.find_any(text)
         el.click()
 
-    def is_visible(self, text: str, timeout: int = 4) -> bool:
+    def tap_exact(self, text: str, prefer_last: bool = False) -> None:
+        """Tap an element matching exact text/content-desc (or Flutter tab 'Label\\nTab X of Y')."""
         escaped = text.replace('"', '\\"')
         xpath = (
             f'//*[@text="{escaped}" or @content-desc="{escaped}" '
-            f'or contains(@text, "{escaped}") or contains(@content-desc, "{escaped}")]'
+            f'or starts-with(@content-desc, "{escaped}\n")]'
+        )
+        matches = self.wait.until(lambda d: d.find_elements(AppiumBy.XPATH, xpath) or False)
+        target = matches[-1] if prefer_last else matches[0]
+        target.click()
+
+    def tap_tab(self, tab_label: str) -> None:
+        """Tap a bottom navigation tab without matching substrings like 'BorderPass' or 'Total Fleet'."""
+        self.tap_exact(tab_label, prefer_last=True)
+
+    def is_visible(self, text: str, timeout: int = 4) -> bool:
+        escaped = text.replace('"', '\\"')
+        xpath = (
+            f'//*[@text="{escaped}" or @content-desc="{escaped}" or @hint="{escaped}" '
+            f'or contains(@text, "{escaped}") or contains(@content-desc, "{escaped}") or contains(@hint, "{escaped}")]'
         )
         try:
             WebDriverWait(self.driver, timeout).until(
@@ -62,6 +77,15 @@ class BasePage:
             return True
         except TimeoutException:
             return False
+
+    def scroll_to_top(self) -> None:
+        try:
+            self.driver.find_element(
+                AppiumBy.ANDROID_UIAUTOMATOR,
+                'new UiScrollable(new UiSelector().scrollable(true)).scrollToBeginning(5)',
+            )
+        except Exception:
+            pass
 
     def scroll_to_text(self, text: str) -> None:
         if self.is_visible(text, timeout=1):

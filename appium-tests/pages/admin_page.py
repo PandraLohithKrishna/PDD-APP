@@ -14,30 +14,33 @@ class AdminDashboardPage(BasePage):
     TAB_TAXES = "Taxes"
     TAB_AUDIT = "Audit"
 
+    def wait_ready(self) -> None:
+        self.find_any(self.TITLE)
+        # Ensure loading spinner has finished so Overview/Fleet/Docs/Taxes/Audit IndexedStack is mounted.
+        self.find_any("Overview")
+
     def open_tab(self, tab_name: str) -> None:
-        self.tap_text(tab_name)
+        self.tap_tab(tab_name)
 
     def get_kpi_count(self, label: str) -> int:
         """Read integer KPI count displayed on an Overview KPI card."""
         self.open_tab(self.TAB_OVERVIEW)
-        self.find_any(label)
-        # In Flutter accessibility trees each card's label sits directly preceding its numeric sibling.
+        card = self.find_any(label)
+        raw = (card.get_attribute("content-desc") or card.get_attribute("text") or "").strip()
+        m = re.search(r'\d+', raw)
+        if m:
+            return int(m.group(0))
+        # Fallback when label and value are separate sibling nodes rather than a merged semantics container.
         xpath = (
             f'//*[contains(@text, "{label}") or contains(@content-desc, "{label}")]'
             '/following-sibling::*[1]'
         )
         els = self.driver.find_elements(AppiumBy.XPATH, xpath)
         for el in els:
-            raw = (el.get_attribute("text") or el.get_attribute("content-desc") or "").strip()
-            m = re.search(r'\d+', raw)
-            if m:
-                return int(m.group(0))
-        # Fallback: card merged label + count in content-desc
-        card = self.find_any(label)
-        raw = (card.get_attribute("content-desc") or card.get_attribute("text") or "").strip()
-        m = re.search(r'\d+', raw)
-        if m:
-            return int(m.group(0))
+            sib_raw = (el.get_attribute("text") or el.get_attribute("content-desc") or "").strip()
+            m2 = re.search(r'\d+', sib_raw)
+            if m2:
+                return int(m2.group(0))
         raise AssertionError(f"Could not parse integer KPI count for '{label}' (raw='{raw}')")
 
     def search_fleet(self, query: str) -> None:
@@ -57,7 +60,8 @@ class AdminDashboardPage(BasePage):
 
     def filter_documents(self, chip_label: str) -> None:
         self.open_tab(self.TAB_DOCS)
-        self.tap_text(chip_label.upper())
+        self.find_any("ALL")
+        self.tap_exact(chip_label.upper(), prefer_last=False)
 
     def approve_first_document(self) -> None:
         self.tap_text("Approve")

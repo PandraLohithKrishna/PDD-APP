@@ -13,7 +13,7 @@ class DriverNavScaffold(BasePage):
     TAB_LEDGER = "Ledger"
 
     def open_tab(self, tab_label: str) -> None:
-        self.tap_text(tab_label)
+        self.tap_tab(tab_label)
 
     def has_wallet_tab(self) -> bool:
         return self.is_visible("Wallet", timeout=2)
@@ -39,32 +39,67 @@ class RoutePlannerPage(BasePage):
     STATE_COUNT_BADGE = "28 States"
     BTN_ANALYZE = "Analyze Journey"
 
+    def _open_dropdown_above_analyze(self, current_label: str, pick_last: bool = False) -> None:
+        escaped = current_label.replace('"', '\\"')
+        xpath = f'//*[@text="{escaped}" or @content-desc="{escaped}" or contains(@text, "{escaped}") or contains(@content-desc, "{escaped}")]'
+        matches = self.wait.until(lambda d: d.find_elements(AppiumBy.XPATH, xpath) or False)
+        analyze_els = self.driver.find_elements(
+            AppiumBy.XPATH,
+            f'//*[contains(@text, "{self.BTN_ANALYZE}") or contains(@content-desc, "{self.BTN_ANALYZE}")]',
+        )
+        if analyze_els:
+            max_y = analyze_els[0].location.get("y", 99999)
+            above = [el for el in matches if el.location.get("y", 99999) < max_y]
+            if above:
+                matches = above
+        target = matches[-1] if pick_last else matches[0]
+        target.click()
+
+    def _pick_state_from_menu(self, state_name: str, before_count: int = 0) -> None:
+        escaped = state_name.replace('"', '\\"')
+        exact_xpath = f'//*[@text="{escaped}" or @content-desc="{escaped}"]'
+        if len(self.driver.find_elements(AppiumBy.XPATH, exact_xpath)) <= before_count:
+            try:
+                self.scroll_to_text(state_name)
+            except Exception:
+                pass
+        if len(self.driver.find_elements(AppiumBy.XPATH, exact_xpath)) <= before_count:
+            # If the target state is alphabetically before the preselected item, scroll upward.
+            for _ in range(6):
+                try:
+                    self.driver.find_element(
+                        AppiumBy.ANDROID_UIAUTOMATOR,
+                        'new UiScrollable(new UiSelector().scrollable(true)).scrollBackward()',
+                    )
+                except Exception:
+                    break
+                if len(self.driver.find_elements(AppiumBy.XPATH, exact_xpath)) > before_count:
+                    break
+        self.tap_exact(state_name, prefer_last=True)
+
     def select_origin_state(self, current_label: str, state_name: str) -> None:
         if current_label == state_name:
             return
-        self.tap_text(current_label)
-        try:
-            self.scroll_to_text(state_name)
-        except Exception:
-            pass
-        self.tap_text(state_name)
+        escaped = state_name.replace('"', '\\"')
+        before_count = len(
+            self.driver.find_elements(
+                AppiumBy.XPATH, f'//*[@text="{escaped}" or @content-desc="{escaped}"]'
+            )
+        )
+        self._open_dropdown_above_analyze(current_label, pick_last=False)
+        self._pick_state_from_menu(state_name, before_count=before_count)
 
     def select_destination_state(self, current_label: str, state_name: str) -> None:
         if current_label == state_name:
             return
-        matches = self.driver.find_elements(
-            AppiumBy.ANDROID_UIAUTOMATOR,
-            f'new UiSelector().text("{current_label}")',
+        escaped = state_name.replace('"', '\\"')
+        before_count = len(
+            self.driver.find_elements(
+                AppiumBy.XPATH, f'//*[@text="{escaped}" or @content-desc="{escaped}"]'
+            )
         )
-        if matches:
-            matches[-1].click()
-        else:
-            self.tap_text(current_label)
-        try:
-            self.scroll_to_text(state_name)
-        except Exception:
-            pass
-        self.tap_text(state_name)
+        self._open_dropdown_above_analyze(current_label, pick_last=True)
+        self._pick_state_from_menu(state_name, before_count=before_count)
 
     def tap_analyze(self) -> None:
         self.tap_text(self.BTN_ANALYZE)
@@ -85,7 +120,8 @@ class DocumentsPage(BasePage):
     ]
 
     def open_upload_sheet(self) -> None:
-        self.tap_text("Upload")
+        self.scroll_to_top()
+        self.tap_exact("Upload")
 
     def verify_all_categories_visible(self) -> dict[str, bool]:
         results = {}

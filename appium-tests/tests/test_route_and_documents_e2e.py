@@ -25,8 +25,10 @@ def test_route_planner_analyzes_corridors_and_renders_webview_map(logged_in_driv
     route.select_destination_state("Maharashtra", destination)
     route.tap_analyze()
 
-    assert route.is_visible("₹", timeout=8)
+    assert route.is_visible("Google Maps Corridor", timeout=10)
     assert route.has_webview_corridor_map(), "Google Maps iframe WebView should render after Analyze Journey"
+    route.scroll_to_text("OFFICIAL STATE ENTRY TAX")
+    assert route.is_visible("₹", timeout=8)
 
 
 @pytest.mark.e2e
