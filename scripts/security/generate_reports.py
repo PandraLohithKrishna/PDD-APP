@@ -356,6 +356,10 @@ def generate_all(repo_root: Path, out_dir: Path, dast_url: str | None, dast_json
     write_xlsx(out_dir / "findings.xlsx", sheets)
     write_xlsx(out_dir / "endpoint-inventory.xlsx", sheets)
 
+    for f in findings:
+        if f["severity"] == "Critical":
+            print(f"[CRITICAL] {f['id']} {f['vulnerability_type']} ({f['file_path']}) [{f['source']}]")
+
     return counts.get("Critical", 0)
 
 

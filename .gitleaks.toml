@@ -1,0 +1,17 @@
+title = "BorderPass Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore intentional synthetic test fixtures, security report outputs, and documented local-dev fallback tracked by SAST SEC-010."
+paths = [
+  '''^Vulnerability Test Results/''',
+  '''^android/test/''',
+  '''^backend/test_admin\.py$''',
+  '''^appium-tests/''',
+  '''^scripts/security/''',
+]
+regexes = [
+  '''borderpass-local-dev-only-key-not-for-production-2026''',
+]

@@ -2,6 +2,7 @@
 """Non-destructive, detection-only DAST probes for REST APIs."""
 
 import argparse
+import base64
 import json
 import time
 from pathlib import Path
@@ -86,21 +87,24 @@ def run_dast(base_url: str) -> dict:
     })
 
     # 4. Protected Endpoints & Forged Token Checks
-    forged_token = "eyJyb2xlIjoiU1VQRVJfQURNSU4iLCJpZCI6MSwiZXhwIjo5OTk5OTk5OTk5fQ.invalidsig"
+    forged_payload = base64.urlsafe_b64encode(
+        b'{"role":"SUPER_ADMIN","id":1,"exp":9999999999}'
+    ).decode("ascii").rstrip("=")
+    forged_token = f"{forged_payload}.invalidsig"
     auth_targets = [
-        ("Missing auth on vehicles", "/api/vehicles", None),
-        ("Missing auth on admin stats", "/api/admin/dashboard/stats", None),
-        ("Forged admin signature rejected", "/api/admin/dashboard/stats", {"Authorization": f"Bearer {forged_token}"}),
-        ("Missing auth on document file download", "/api/documents/file/1", None),
-        ("Missing auth on vehicle documents", "/api/documents/GJ08AS5432", None),
-        ("Missing token on checkpost verify", "/api/checkpost/verify/GJ08AS5432", None),
-        ("Forged QR token rejected", f"/api/checkpost/verify/GJ08AS5432?token={forged_token}", None),
+        ("Missing auth on vehicles", "/api/vehicles", None, "/api/vehicles"),
+        ("Missing auth on admin stats", "/api/admin/dashboard/stats", None, "/api/admin/dashboard/stats"),
+        ("Forged admin signature rejected", "/api/admin/dashboard/stats", {"Authorization": f"Bearer {forged_token}"}, "/api/admin/dashboard/stats"),
+        ("Missing auth on document file download", "/api/documents/file/1", None, "/api/documents/file/1"),
+        ("Missing auth on vehicle documents", "/api/documents/GJ08AS5432", None, "/api/documents/GJ08AS5432"),
+        ("Missing token on checkpost verify", "/api/checkpost/verify/GJ08AS5432", None, "/api/checkpost/verify/GJ08AS5432"),
+        ("Forged QR token rejected", f"/api/checkpost/verify/GJ08AS5432?token={forged_token}", None, "/api/checkpost/verify/GJ08AS5432?token=<forged-token>"),
     ]
-    for label, path, hdr in auth_targets:
+    for label, path, hdr, display_path in auth_targets:
         r = _http_probe(f"{base}{path}", headers=hdr)
         checks.append({
             "category": "Authentication / Authorization",
-            "endpoint": path,
+            "endpoint": display_path,
             "status_code": r["status"],
             "passed": r["status"] in (401, 403),
             "detail": f"{label}: HTTP {r['status']}",
