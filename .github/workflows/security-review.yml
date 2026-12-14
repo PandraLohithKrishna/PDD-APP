@@ -180,7 +180,7 @@ jobs:
 
       - name: Install Appium, UiAutomator2 & Python Test Dependencies
         run: |
-          npm install -g appium@2
+          npm install -g appium
           appium driver install uiautomator2
           python -m pip install --upgrade pip
           pip install -r backend/requirements.txt -r appium-tests/requirements.txt
