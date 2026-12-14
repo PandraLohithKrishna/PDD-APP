@@ -55,6 +55,7 @@ def init_db():
                     type VARCHAR(50),
                     wallet_balance DECIMAL(10,2) DEFAULT 0.00,
                     approval_status VARCHAR(20) DEFAULT 'approved',
+                    rejection_reason VARCHAR(255) DEFAULT NULL,
                     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
                 )
             """)

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Shield, Building2, Truck, FileCheck, AlertTriangle, CheckCircle2,
-  Search, RefreshCw, Edit3, BarChart2, Check, X
+  Search, RefreshCw, Edit3, BarChart2, Check, X, Eye, Download
 } from 'lucide-react';
 import {
   getAdminDashboardStats,
@@ -11,7 +11,8 @@ import {
   getAdminAuditLogs,
   reviewAdminDocument,
   adminVehicleAction,
-  updateAdminTaxRate
+  updateAdminTaxRate,
+  fetchDocumentFile
 } from '../services/api';
 
 const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded = false }) => {
@@ -26,27 +27,33 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
   
   // Data States
   const [stats, setStats] = useState({
-    total_vehicles: 8,
-    total_drivers: 8,
-    pending_vehicle_approvals: 1,
-    pending_document_approvals: 3,
-    approved_vehicles: 7,
-    rejected_documents: 3,
-    expiring_documents: 2,
-    expired_documents: 1
+    total_vehicles: 0,
+    total_drivers: 0,
+    pending_vehicle_approvals: 0,
+    pending_document_approvals: 0,
+    approved_vehicles: 0,
+    rejected_vehicles: 0,
+    rejected_documents: 0,
+    expiring_documents: 0,
+    expired_documents: 0
   });
 
   const [vehicles, setVehicles] = useState([]);
-  const [pendingDocs, setPendingDocs] = useState([]);
+  const [documents, setDocuments] = useState([]);
   const [taxRates, setTaxRates] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('ALL');
+  const [docStatusFilter, setDocStatusFilter] = useState('all');
 
   // Modal / Action States
   const [selectedDoc, setSelectedDoc] = useState(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [selectedVehicleReject, setSelectedVehicleReject] = useState(null);
+  const [vehicleRejectReason, setVehicleRejectReason] = useState('');
+  const [previewModal, setPreviewModal] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [feedbackNotice, setFeedbackNotice] = useState(null);
 
@@ -57,6 +64,7 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
   // 1. Fetch Admin Data
   const loadAdminData = useCallback(async () => {
     setLoading(true);
+    setLoadError('');
     try {
       const [statsRes, vehRes, docsRes, taxRes, auditRes] = await Promise.all([
         getAdminDashboardStats(),
@@ -66,19 +74,21 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
         getAdminAuditLogs()
       ]);
 
-      if (statsRes?.statusCode === 401 || vehRes?.statusCode === 401) {
+      if (statsRes?.statusCode === 401 || vehRes?.statusCode === 401 || docsRes?.statusCode === 401) {
         if (onLogout) onLogout();
         return;
       }
 
       if (statsRes && statsRes.status === 'success' && statsRes.stats) {
         setStats(statsRes.stats);
+      } else {
+        setLoadError(statsRes?.error || 'Unable to load latest administrative metrics from server.');
       }
       if (vehRes && vehRes.status === 'success' && vehRes.vehicles) {
         setVehicles(vehRes.vehicles);
       }
       if (docsRes && docsRes.status === 'success' && docsRes.documents) {
-        setPendingDocs(docsRes.documents);
+        setDocuments(docsRes.documents);
       }
       if (taxRes && taxRes.status === 'success' && taxRes.rates) {
         setTaxRates(taxRes.rates);
@@ -88,6 +98,7 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
       }
     } catch (e) {
       console.error('Error loading admin portal data', e);
+      setLoadError('Network or server error loading administrative portal data.');
     } finally {
       setLoading(false);
     }
@@ -106,6 +117,7 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
 
   // 2. Handle Document Review (Approve / Reject)
   const handleReviewDocument = async (docId, action, reason = '') => {
+    if (actionLoading) return;
     setActionLoading(true);
     try {
       const data = await reviewAdminDocument(
@@ -114,13 +126,17 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
         reason,
         adminUser?.name || 'Central RTO Director'
       );
+      if (data.statusCode === 401 && onLogout) {
+        onLogout();
+        return;
+      }
       if (data.ok && data.status === 'success') {
-        setFeedbackNotice({ type: 'success', message: `Document successfully ${action}d.` });
+        setFeedbackNotice({ type: 'success', message: data.message || `Document successfully ${action}d.` });
         setSelectedDoc(null);
         setRejectReason('');
-        loadAdminData();
+        await loadAdminData();
       } else {
-        setFeedbackNotice({ type: 'error', message: data.error || 'Failed to update document.' });
+        setFeedbackNotice({ type: 'error', message: data.error || data.message || 'Failed to update document.' });
       }
     } catch {
       setFeedbackNotice({ type: 'error', message: 'Network error communicating with review authority.' });
@@ -130,18 +146,26 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
     }
   };
 
-  // 3. Handle Vehicle Action (Approve / Suspend)
-  const handleVehicleAction = async (vehicleNo, action) => {
+  // 3. Handle Vehicle Action (Approve / Reject / Suspend / Reactivate)
+  const handleVehicleAction = async (vehicleNo, action, remarks = '') => {
+    if (actionLoading) return;
     setActionLoading(true);
     try {
       const data = await adminVehicleAction(
         vehicleNo,
         action,
-        adminUser?.name || 'Central RTO Director'
+        adminUser?.name || 'Central RTO Director',
+        remarks
       );
+      if (data.statusCode === 401 && onLogout) {
+        onLogout();
+        return;
+      }
       if (data.ok && data.status === 'success') {
-        setFeedbackNotice({ type: 'success', message: `Vehicle ${vehicleNo} marked as ${action}d.` });
-        loadAdminData();
+        setFeedbackNotice({ type: 'success', message: data.message || `Vehicle ${vehicleNo} marked as ${action}d.` });
+        setSelectedVehicleReject(null);
+        setVehicleRejectReason('');
+        await loadAdminData();
       } else {
         setFeedbackNotice({ type: 'error', message: data.error || 'Failed to update vehicle.' });
       }
@@ -151,6 +175,51 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
       setActionLoading(false);
       setTimeout(() => setFeedbackNotice(null), 4000);
     }
+  };
+
+  // Safely inspect uploaded file with authenticated session cookie
+  const handleInspectDocument = async (doc) => {
+    if (!doc?.id || !doc?.file_path) return;
+    setPreviewModal({ doc, loading: true, url: null, isPdf: false, error: '' });
+    try {
+      const response = await fetchDocumentFile(doc.id);
+      if (response.status === 401 && onLogout) {
+        setPreviewModal(null);
+        onLogout();
+        return;
+      }
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        setPreviewModal({
+          doc,
+          loading: false,
+          url: null,
+          isPdf: false,
+          error: errData.error || 'Unable to load uploaded document file.'
+        });
+        return;
+      }
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const isPdf = contentType.includes('pdf') || (doc.file_path || '').toLowerCase().endsWith('.pdf');
+      setPreviewModal({ doc, loading: false, url: objectUrl, isPdf, error: '' });
+    } catch {
+      setPreviewModal({
+        doc,
+        loading: false,
+        url: null,
+        isPdf: false,
+        error: 'Network error fetching document file.'
+      });
+    }
+  };
+
+  const closePreviewModal = () => {
+    if (previewModal?.url) {
+      URL.revokeObjectURL(previewModal.url);
+    }
+    setPreviewModal(null);
   };
 
   // 4. Handle Tax Update
@@ -183,6 +252,37 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
     const matchCategory = filterCategory === 'ALL' || (v.type || '') === filterCategory;
     return matchQuery && matchCategory;
   });
+
+  const pendingOnlyDocs = documents.filter(
+    (d) => (d.admin_status || 'approved').toLowerCase() === 'pending'
+  );
+
+  const filteredDocuments = documents.filter((d) => {
+    const reviewStatus = (d.admin_status || 'approved').toLowerCase();
+    const validity = (d.status || 'valid').toLowerCase();
+    if (docStatusFilter === 'pending') return reviewStatus === 'pending';
+    if (docStatusFilter === 'approved') return reviewStatus === 'approved';
+    if (docStatusFilter === 'rejected') return reviewStatus === 'rejected';
+    if (docStatusFilter === 'expired') return validity === 'expired';
+    return true;
+  });
+
+  const getValidityBadge = (doc) => {
+    const v = (doc.status || 'valid').toLowerCase();
+    if (v === 'expired') return { cls: 'badge-expired', label: 'Expired' };
+    if (v === 'expiring') return { cls: 'badge-expiring', label: 'Expiring Soon' };
+    if (v === 'invalid') return { cls: 'badge-pending', label: 'Not Uploaded' };
+    return { cls: 'badge-valid', label: 'Valid Date' };
+  };
+
+  const getReviewOutcome = (doc) => {
+    const reviewStatus = (d => (d.admin_status || 'approved').toLowerCase())(doc);
+    const validity = (doc.status || 'valid').toLowerCase();
+    if (reviewStatus === 'pending') return { cls: 'badge-pending', label: 'Pending Review' };
+    if (reviewStatus === 'rejected') return { cls: 'badge-expired', label: 'Rejected' };
+    if (validity === 'expired') return { cls: 'badge-expired', label: 'Expired (Accepted)' };
+    return { cls: 'badge-valid', label: 'Accepted / Approved' };
+  };
 
   const tabNavigation = (
     <div style={{
@@ -244,7 +344,7 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
           {[
             { id: 'overview', label: 'Command', icon: Building2 },
             { id: 'vehicles', label: `Fleet (${vehicles.length})`, icon: Truck },
-            { id: 'documents', label: `Docs (${pendingDocs.length})`, icon: FileCheck },
+            { id: 'documents', label: `Docs (${documents.length})`, icon: FileCheck },
             { id: 'taxes', label: `Taxes (${taxRates.length})`, icon: BarChart2 },
             { id: 'audit', label: 'Audit Logs', icon: Shield }
           ].map((item) => {
@@ -283,6 +383,24 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
   const renderTabBody = () => (
     <>
 
+          {loadError && (
+            <div style={{
+              padding: '12px 18px',
+              borderRadius: '8px',
+              marginBottom: '20px',
+              background: 'var(--status-expired-bg)',
+              color: 'var(--status-expired)',
+              border: '1px solid var(--status-expired-border)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px'
+            }}>
+              <span style={{ fontSize: '0.88rem', fontWeight: 600 }}>{loadError}</span>
+              <button onClick={loadAdminData} className="btn btn-secondary btn-sm">Retry</button>
+            </div>
+          )}
+
           {/* ===================================================================
               MODULE 1: OVERVIEW DASHBOARD
               =================================================================== */}
@@ -291,35 +409,39 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
               {/* Metric Cards Row */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '20px', marginBottom: '32px' }}>
                 <div className="card-clean">
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Registered Vehicles</span>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Total Fleet Vehicles</span>
                   <div style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--text-primary)', margin: '6px 0 2px' }}>
-                    {stats.total_vehicles}
+                    {stats.total_vehicles ?? 0}
                   </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--status-valid)', fontWeight: 600 }}>Active Fleet Under Radar</span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--status-valid)', fontWeight: 600 }}>
+                    {stats.approved_vehicles ?? 0} approved • {stats.total_drivers ?? 0} drivers
+                  </span>
                 </div>
 
                 <div className="card-clean">
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Registered Drivers</span>
-                  <div style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--text-primary)', margin: '6px 0 2px' }}>
-                    {stats.total_drivers}
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Pending Vehicles</span>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 900, color: (stats.pending_vehicle_approvals || 0) > 0 ? 'var(--status-expiring)' : 'var(--text-secondary)', margin: '6px 0 2px' }}>
+                    {stats.pending_vehicle_approvals ?? 0}
                   </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--secondary-accent)', fontWeight: 600 }}>100% Identity Linked</span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontWeight: 600 }}>Awaiting Fleet Review</span>
                 </div>
 
                 <div className="card-clean">
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Pending Approvals</span>
-                  <div style={{ fontSize: '2.1rem', fontWeight: 900, color: pendingDocs.length > 0 ? 'var(--warm-accent)' : 'var(--text-secondary)', margin: '6px 0 2px' }}>
-                    {pendingDocs.length}
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Pending Documents</span>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 900, color: (stats.pending_document_approvals || 0) > 0 ? 'var(--warm-accent)' : 'var(--text-secondary)', margin: '6px 0 2px' }}>
+                    {stats.pending_document_approvals ?? 0}
                   </div>
                   <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Awaiting Official RTO Seal</span>
                 </div>
 
                 <div className="card-clean">
-                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Expiring Soon</span>
-                  <div style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--status-expiring)', margin: '6px 0 2px' }}>
-                    {stats.expiring_documents}
+                  <span style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase' }}>Expired Documents</span>
+                  <div style={{ fontSize: '2.1rem', fontWeight: 900, color: (stats.expired_documents || 0) > 0 ? 'var(--status-expired)' : 'var(--text-secondary)', margin: '6px 0 2px' }}>
+                    {stats.expired_documents ?? 0}
                   </div>
-                  <span style={{ fontSize: '0.78rem', color: 'var(--status-expiring)', fontWeight: 600 }}>Renewal Grace Period</span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--status-expired)', fontWeight: 600 }}>
+                    {stats.expiring_documents ?? 0} expiring soon
+                  </span>
                 </div>
               </div>
 
@@ -328,14 +450,14 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
                   <div>
                     <h3 style={{ fontSize: '1.15rem', fontWeight: 800 }}>Pending Document Verification Queue</h3>
-                    <p style={{ fontSize: '0.825rem', color: 'var(--text-secondary)' }}>Review driver-submitted certificates and authenticate official validity dates</p>
+                    <p style={{ fontSize: '0.825rem', color: 'var(--text-secondary)' }}>Review driver-submitted certificates and inspect expiry dates separately from review acceptance</p>
                   </div>
                   <button onClick={() => setActiveTab('documents')} className="btn btn-outline btn-sm">
                     Open Full Workspace &rarr;
                   </button>
                 </div>
 
-                {pendingDocs.length === 0 ? (
+                {pendingOnlyDocs.length === 0 ? (
                   <div style={{ textAlign: 'center', padding: '36px', color: 'var(--text-secondary)' }}>
                     <CheckCircle2 size={36} color="var(--status-valid)" style={{ margin: '0 auto 12px' }} />
                     <p style={{ fontWeight: 600 }}>No documents pending review. All commercial fleet uploads verified.</p>
@@ -348,40 +470,60 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
                           <th>Vehicle Plate</th>
                           <th>Driver Name</th>
                           <th>Document Type</th>
-                          <th>Submitted Expiry</th>
+                          <th>Expiry Date</th>
                           <th>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
-                        {pendingDocs.slice(0, 5).map((doc) => (
-                          <tr key={doc.id}>
-                            <td>
-                              <span style={{ fontFamily: 'monospace', fontWeight: 800, color: 'var(--primary-accent)' }}>
-                                {doc.vehicle_no}
-                              </span>
-                            </td>
-                            <td>{doc.driver_name}</td>
-                            <td><strong>{doc.doc_type}</strong></td>
-                            <td>{doc.expiry_date || 'Unspecified'}</td>
-                            <td>
-                              <div style={{ display: 'flex', gap: '8px' }}>
-                                <button
-                                  onClick={() => handleReviewDocument(doc.id, 'approve')}
-                                  disabled={actionLoading}
-                                  className="btn btn-teal btn-sm"
-                                >
-                                  <Check size={13} /> Approve
-                                </button>
-                                <button
-                                  onClick={() => setSelectedDoc(doc)}
-                                  className="btn btn-danger btn-sm"
-                                >
-                                  <X size={13} /> Reject
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                        {pendingOnlyDocs.slice(0, 5).map((doc) => {
+                          const validity = getValidityBadge(doc);
+                          return (
+                            <tr key={doc.id}>
+                              <td>
+                                <span style={{ fontFamily: 'monospace', fontWeight: 800, color: 'var(--primary-accent)' }}>
+                                  {doc.vehicle_no}
+                                </span>
+                              </td>
+                              <td>{doc.driver_name}</td>
+                              <td><strong>{doc.name || doc.doc_type}</strong></td>
+                              <td>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                                  <span>{doc.expiry || doc.expiry_date || 'Unspecified'}</span>
+                                  <span className={`badge ${validity.cls}`}>{validity.label}</span>
+                                </div>
+                              </td>
+                              <td>
+                                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                                  {doc.file_path && (
+                                    <button
+                                      onClick={() => handleInspectDocument(doc)}
+                                      className="btn btn-secondary btn-sm"
+                                    >
+                                      <Eye size={13} /> View
+                                    </button>
+                                  )}
+                                  <button
+                                    onClick={() => handleReviewDocument(doc.id, 'approve')}
+                                    disabled={actionLoading}
+                                    className="btn btn-teal btn-sm"
+                                  >
+                                    <Check size={13} /> Approve
+                                  </button>
+                                  <button
+                                    onClick={() => {
+                                      setRejectReason('');
+                                      setSelectedDoc(doc);
+                                    }}
+                                    disabled={actionLoading}
+                                    className="btn btn-danger btn-sm"
+                                  >
+                                    <X size={13} /> Reject
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -456,48 +598,99 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredVehicles.map((v) => (
-                      <tr key={v.id}>
-                        <td>
-                          <span style={{ fontFamily: 'monospace', fontWeight: 800, color: 'var(--primary-accent)', fontSize: '0.95rem' }}>
-                            {v.vehicle_no}
-                          </span>
-                        </td>
-                        <td><strong>{v.driver_name}</strong></td>
-                        <td>{v.driver_phone}</td>
-                        <td>{v.type}</td>
-                        <td>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                            {v.approved_doc_count || 0} / {v.doc_count || 0} Verified
-                          </span>
-                        </td>
-                        <td>
-                          <span className={`badge ${v.approval_status === 'approved' ? 'badge-valid' : v.approval_status === 'suspended' ? 'badge-expired' : 'badge-pending'}`}>
-                            {v.approval_status || 'approved'}
-                          </span>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', gap: '6px' }}>
-                            {v.approval_status !== 'approved' && (
-                              <button
-                                onClick={() => handleVehicleAction(v.vehicle_no, 'approve')}
-                                className="btn btn-teal btn-sm"
-                              >
-                                Approve
-                              </button>
-                            )}
-                            {v.approval_status !== 'suspended' && (
-                              <button
-                                onClick={() => handleVehicleAction(v.vehicle_no, 'suspend')}
-                                className="btn btn-danger btn-sm"
-                              >
-                                Suspend
-                              </button>
-                            )}
-                          </div>
+                    {filteredVehicles.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: 'center', padding: '28px', color: 'var(--text-secondary)' }}>
+                          No vehicles match the selected filters.
                         </td>
                       </tr>
-                    ))}
+                    ) : filteredVehicles.map((v) => {
+                      const approval = (v.approval_status || 'approved').toLowerCase();
+                      const badgeCls =
+                        approval === 'approved'
+                          ? 'badge-valid'
+                          : approval === 'rejected' || approval === 'suspended'
+                          ? 'badge-expired'
+                          : 'badge-pending';
+                      const statusLabel =
+                        approval === 'approved'
+                          ? 'Approved'
+                          : approval === 'rejected'
+                          ? 'Rejected'
+                          : approval === 'suspended'
+                          ? 'Suspended'
+                          : 'Pending';
+
+                      return (
+                        <tr key={v.id}>
+                          <td>
+                            <span style={{ fontFamily: 'monospace', fontWeight: 800, color: 'var(--primary-accent)', fontSize: '0.95rem' }}>
+                              {v.vehicle_no}
+                            </span>
+                          </td>
+                          <td><strong>{v.driver_name}</strong></td>
+                          <td>{v.driver_phone}</td>
+                          <td>{v.type}</td>
+                          <td>
+                            <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                              {v.approved_doc_count || 0} / {v.doc_count || 0} Verified
+                            </span>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                              <span className={`badge ${badgeCls}`}>{statusLabel}</span>
+                              {approval === 'rejected' && v.rejection_reason && (
+                                <span style={{ fontSize: '0.75rem', color: 'var(--status-expired)' }}>
+                                  Reason: {v.rejection_reason}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                              {approval !== 'approved' && (
+                                <button
+                                  onClick={() => handleVehicleAction(v.vehicle_no, 'approve')}
+                                  disabled={actionLoading}
+                                  className="btn btn-teal btn-sm"
+                                >
+                                  Approve
+                                </button>
+                              )}
+                              {approval !== 'rejected' && (
+                                <button
+                                  onClick={() => {
+                                    setVehicleRejectReason('');
+                                    setSelectedVehicleReject(v);
+                                  }}
+                                  disabled={actionLoading}
+                                  className="btn btn-danger btn-sm"
+                                >
+                                  Reject
+                                </button>
+                              )}
+                              {approval === 'suspended' ? (
+                                <button
+                                  onClick={() => handleVehicleAction(v.vehicle_no, 'reactivate')}
+                                  disabled={actionLoading}
+                                  className="btn btn-secondary btn-sm"
+                                >
+                                  Reactivate
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => handleVehicleAction(v.vehicle_no, 'suspend')}
+                                  disabled={actionLoading}
+                                  className="btn btn-secondary btn-sm"
+                                >
+                                  Suspend
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -509,62 +702,117 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
               =================================================================== */}
           {activeTab === 'documents' && (
             <div>
-              <div style={{ marginBottom: '24px' }}>
-                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                  Verify mandatory transport certificates pursuant to MoRTH guidelines. Official validity dates cannot be modified by drivers once sealed.
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '24px' }}>
+                <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', margin: 0 }}>
+                  Inspect uploaded certificates and verify compliance. Review acceptance does not mark an expired certificate valid.
                 </p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {['all', 'pending', 'approved', 'rejected', 'expired'].map((filterKey) => (
+                    <button
+                      key={filterKey}
+                      onClick={() => setDocStatusFilter(filterKey)}
+                      className={`btn btn-sm ${docStatusFilter === filterKey ? 'btn-primary' : 'btn-secondary'}`}
+                    >
+                      {filterKey.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px' }}>
-                {pendingDocs.map((doc) => (
-                  <div key={doc.id} className="card-clean" style={{ borderLeft: '4px solid var(--warm-accent)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '14px' }}>
-                      <div>
-                        <span style={{ fontFamily: 'monospace', fontSize: '1.05rem', fontWeight: 800, color: 'var(--primary-accent)' }}>
-                          {doc.vehicle_no}
-                        </span>
-                        <h4 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '2px' }}>
-                          {doc.doc_type}
-                        </h4>
-                      </div>
-                      <span className="badge badge-pending">Pending Review</span>
-                    </div>
+              {filteredDocuments.length === 0 ? (
+                <div className="card-clean" style={{ textAlign: 'center', padding: '36px', color: 'var(--text-secondary)' }}>
+                  No documents found in this filter.
+                </div>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px' }}>
+                  {filteredDocuments.map((doc) => {
+                    const reviewStatus = (doc.admin_status || 'approved').toLowerCase();
+                    const validity = getValidityBadge(doc);
+                    const outcome = getReviewOutcome(doc);
+                    const borderAccent =
+                      reviewStatus === 'rejected' || validity.label === 'Expired'
+                        ? 'var(--status-expired)'
+                        : reviewStatus === 'pending'
+                        ? 'var(--warm-accent)'
+                        : 'var(--status-valid)';
 
-                    <div style={{ background: 'var(--surface-subtle)', padding: '12px 14px', borderRadius: '8px', marginBottom: '18px', fontSize: '0.84rem' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>Registered Driver:</span>
-                        <strong>{doc.driver_name}</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>Driver-Entered Expiry:</span>
-                        <strong>{doc.expiry_date || 'Unspecified'}</strong>
-                      </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span style={{ color: 'var(--text-secondary)' }}>Physical File:</span>
-                        <strong style={{ color: 'var(--primary-accent)' }}>{doc.file_path ? 'Digital Copy Attached' : 'Awaiting Scan'}</strong>
-                      </div>
-                    </div>
+                    return (
+                      <div key={doc.id} className="card-clean" style={{ borderLeft: `4px solid ${borderAccent}` }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', marginBottom: '14px' }}>
+                          <div>
+                            <span style={{ fontFamily: 'monospace', fontSize: '1.05rem', fontWeight: 800, color: 'var(--primary-accent)' }}>
+                              {doc.vehicle_no}
+                            </span>
+                            <h4 style={{ fontSize: '1.05rem', fontWeight: 800, color: 'var(--text-primary)', marginTop: '2px' }}>
+                              {doc.name || doc.doc_type}
+                            </h4>
+                          </div>
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                            <span className={`badge ${outcome.cls}`}>{outcome.label}</span>
+                            <span className={`badge ${validity.cls}`}>{validity.label}</span>
+                          </div>
+                        </div>
 
-                    <div style={{ display: 'flex', gap: '10px' }}>
-                      <button
-                        onClick={() => handleReviewDocument(doc.id, 'approve')}
-                        disabled={actionLoading}
-                        className="btn btn-teal"
-                        style={{ flex: 1 }}
-                      >
-                        <Check size={16} /> Approve & Seal
-                      </button>
-                      <button
-                        onClick={() => setSelectedDoc(doc)}
-                        className="btn btn-danger"
-                        style={{ flex: 1 }}
-                      >
-                        <X size={16} /> Reject with Reason
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                        <div style={{ background: 'var(--surface-subtle)', padding: '12px 14px', borderRadius: '8px', marginBottom: '16px', fontSize: '0.84rem' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                            <span style={{ color: 'var(--text-secondary)' }}>Registered Driver:</span>
+                            <strong>{doc.driver_name}</strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>
+                            <span style={{ color: 'var(--text-secondary)' }}>Expiry Date:</span>
+                            <strong>{doc.expiry || doc.expiry_date || 'Unspecified'}</strong>
+                          </div>
+                          <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                            <span style={{ color: 'var(--text-secondary)' }}>Uploaded File:</span>
+                            <strong style={{ color: doc.file_path ? 'var(--primary-accent)' : 'var(--text-secondary)' }}>
+                              {doc.file_path ? 'Digital Copy Attached' : 'Awaiting Scan'}
+                            </strong>
+                          </div>
+                          {reviewStatus === 'rejected' && doc.rejection_reason && (
+                            <div style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-light)', color: 'var(--status-expired)', fontSize: '0.8rem', fontWeight: 600 }}>
+                              Rejection reason: {doc.rejection_reason}
+                            </div>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          {doc.file_path && (
+                            <button
+                              onClick={() => handleInspectDocument(doc)}
+                              className="btn btn-secondary"
+                            >
+                              <Eye size={15} /> Inspect File
+                            </button>
+                          )}
+                          {reviewStatus !== 'approved' && (
+                            <button
+                              onClick={() => handleReviewDocument(doc.id, 'approve')}
+                              disabled={actionLoading}
+                              className="btn btn-teal"
+                              style={{ flex: 1 }}
+                            >
+                              <Check size={16} /> Approve
+                            </button>
+                          )}
+                          {reviewStatus !== 'rejected' && (
+                            <button
+                              onClick={() => {
+                                setRejectReason('');
+                                setSelectedDoc(doc);
+                              }}
+                              disabled={actionLoading}
+                              className="btn btn-danger"
+                              style={{ flex: 1 }}
+                            >
+                              <X size={16} /> Reject
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -685,7 +933,7 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
               Reject Document Submission
             </h3>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '18px' }}>
-              Specify the statutory rejection reason for {selectedDoc.vehicle_no} ({selectedDoc.doc_type}).
+              Specify the statutory rejection reason for {selectedDoc.vehicle_no} ({selectedDoc.name || selectedDoc.doc_type}).
             </p>
 
             <textarea
@@ -712,6 +960,141 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
                 Confirm Rejection
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          FLEET VEHICLE REJECTION MODAL
+          ========================================================================= */}
+      {selectedVehicleReject && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(16, 24, 39, 0.7)',
+          backdropFilter: 'blur(8px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 100,
+          padding: '20px'
+        }}>
+          <div style={{
+            width: '100%',
+            maxWidth: '460px',
+            background: 'var(--surface-white)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '28px',
+            boxShadow: 'var(--shadow-lg)'
+          }}>
+            <h3 style={{ fontSize: '1.25rem', fontWeight: 800, marginBottom: '6px' }}>
+              Reject Vehicle Registration
+            </h3>
+            <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '18px' }}>
+              Provide a rejection reason for {selectedVehicleReject.vehicle_no} ({selectedVehicleReject.driver_name}).
+            </p>
+
+            <textarea
+              rows={3}
+              value={vehicleRejectReason}
+              onChange={(e) => setVehicleRejectReason(e.target.value)}
+              placeholder="e.g. Mismatched chassis/RC details or invalid fleet permit class."
+              className="input-field"
+              style={{ marginBottom: '20px', resize: 'vertical' }}
+            />
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                onClick={() => setSelectedVehicleReject(null)}
+                className="btn btn-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleVehicleAction(selectedVehicleReject.vehicle_no, 'reject', vehicleRejectReason)}
+                disabled={actionLoading}
+                className="btn btn-danger"
+              >
+                Confirm Rejection
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          SAFE DOCUMENT FILE INSPECTION MODAL
+          ========================================================================= */}
+      {previewModal && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(16, 24, 39, 0.75)',
+          backdropFilter: 'blur(8px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 110,
+          padding: '20px'
+        }}>
+          <div style={{
+            width: '100%',
+            maxWidth: '720px',
+            maxHeight: '90vh',
+            display: 'flex',
+            flexDirection: 'column',
+            background: 'var(--surface-white)',
+            borderRadius: 'var(--radius-lg)',
+            padding: '24px',
+            boxShadow: 'var(--shadow-lg)'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+              <div>
+                <h3 style={{ fontSize: '1.15rem', fontWeight: 800, margin: 0 }}>
+                  {previewModal.doc.name || previewModal.doc.doc_type} • {previewModal.doc.vehicle_no}
+                </h3>
+                <span style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+                  Driver: {previewModal.doc.driver_name} • Expiry: {previewModal.doc.expiry || previewModal.doc.expiry_date || 'Unspecified'}
+                </span>
+              </div>
+              <button onClick={closePreviewModal} className="btn btn-secondary btn-sm">
+                <X size={14} /> Close
+              </button>
+            </div>
+
+            <div style={{ flex: 1, minHeight: '280px', overflow: 'auto', background: 'var(--surface-subtle)', borderRadius: '8px', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '12px' }}>
+              {previewModal.loading && <span style={{ color: 'var(--text-secondary)' }}>Loading uploaded document...</span>}
+              {!previewModal.loading && previewModal.error && (
+                <span style={{ color: 'var(--status-expired)', fontWeight: 600 }}>{previewModal.error}</span>
+              )}
+              {!previewModal.loading && previewModal.url && (
+                previewModal.isPdf ? (
+                  <iframe
+                    src={previewModal.url}
+                    title="Document PDF Preview"
+                    style={{ width: '100%', height: '480px', border: 0, borderRadius: '6px' }}
+                  />
+                ) : (
+                  <img
+                    src={previewModal.url}
+                    alt={`${previewModal.doc.name || 'Document'} upload`}
+                    style={{ maxWidth: '100%', maxHeight: '480px', objectFit: 'contain', borderRadius: '6px' }}
+                  />
+                )
+              )}
+            </div>
+
+            {previewModal.url && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '14px' }}>
+                <a
+                  href={previewModal.url}
+                  download={`${previewModal.doc.vehicle_no}_${previewModal.doc.name || 'document'}${previewModal.isPdf ? '.pdf' : ''}`}
+                  className="btn btn-primary btn-sm"
+                >
+                  <Download size={14} /> Download Copy
+                </a>
+              </div>
+            )}
           </div>
         </div>
       )}

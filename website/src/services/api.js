@@ -361,13 +361,17 @@ export const getAdminVehicles = async () => {
   }
 };
 
-export const adminVehicleAction = async (vehicleNo, action, adminName) => {
+export const adminVehicleAction = async (vehicleNo, action, adminName, remarks = '') => {
   const response = await fetchWithTimeout(
     `${API_BASE_URL}/admin/vehicles/${encodeURIComponent(vehicleNo)}/action`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, adminName }),
+      body: JSON.stringify({
+        action,
+        adminName,
+        ...(remarks && remarks.trim() ? { remarks: remarks.trim(), rejectionReason: remarks.trim() } : {})
+      }),
     }
   );
   const data = await response.json();
@@ -407,7 +411,7 @@ export const getAdminAuditLogs = async () => {
 export const getAdminDocuments = async () => {
   try {
     const response = await fetchWithTimeout(`${API_BASE_URL}/admin/documents`);
-    if (!response.ok) throw new Error('Unauthorized or offline');
+    if (!response.ok) return { status: 'error', statusCode: response.status, documents: [] };
     return await response.json();
   } catch {
     return { status: 'error', documents: [] };
@@ -422,7 +426,7 @@ export const reviewAdminDocument = async (docId, action, rejectionReason = '', a
       body: JSON.stringify({ action, rejectionReason, ...(adminName ? { adminName } : {}) }),
     });
     const data = await response.json();
-    return { ok: response.ok, ...data };
+    return { ok: response.ok, statusCode: response.status, ...data };
   } catch (error) {
     return { ok: false, status: 'error', message: error.message };
   }

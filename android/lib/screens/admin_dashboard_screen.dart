@@ -22,6 +22,7 @@ class AdminDashboardScreen extends StatefulWidget {
 class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   int _tabIndex = 0;
   bool loading = true;
+  bool _submitting = false;
   Map<String, dynamic>? errorResponse;
 
   Map<String, dynamic> stats = {};
@@ -121,104 +122,104 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     }
   }
 
-  Future<void> _vehicleAction(String vehicleNo, String action) async {
-    final res = await ApiService.adminVehicleAction(
-      vehicleNo: vehicleNo,
-      action: action,
-      adminName: widget.user['name']?.toString(),
+  Future<void> _vehicleAction(
+    String vehicleNo,
+    String action, {
+    String? remarks,
+  }) async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
+    try {
+      final res = await ApiService.adminVehicleAction(
+        vehicleNo: vehicleNo,
+        action: action,
+        remarks: remarks,
+        adminName: widget.user['name']?.toString(),
+      );
+      _handleActionResult(res);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _rejectVehicleDialog(String vehicleNo) async {
+    if (_submitting) return;
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (_) => _TextPromptDialog(
+        title: 'Reject Vehicle $vehicleNo',
+        labelText: 'Rejection reason (optional)',
+        hintText: 'e.g. Incomplete registration details or permit issue',
+        confirmLabel: 'Confirm Reject',
+        confirmColor: AppTheme.statusRed,
+        maxLines: 2,
+      ),
     );
-    _handleActionResult(res);
+    if (reason == null) return;
+    await _vehicleAction(
+      vehicleNo,
+      'reject',
+      remarks: reason.isEmpty ? null : reason,
+    );
   }
 
   Future<void> _approveDocument(dynamic docId) async {
-    final res = await ApiService.adminDocumentAction(
-      docId: docId,
-      action: 'approve',
-    );
-    _handleActionResult(res);
+    if (_submitting) return;
+    setState(() => _submitting = true);
+    try {
+      final res = await ApiService.adminDocumentAction(
+        docId: docId,
+        action: 'approve',
+      );
+      _handleActionResult(res);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   Future<void> _rejectDocumentDialog(dynamic docId) async {
-    final reasonCtrl = TextEditingController();
+    if (_submitting) return;
     final reason = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reject Certificate'),
-        content: TextField(
-          controller: reasonCtrl,
-          maxLines: 2,
-          decoration: const InputDecoration(
-            labelText: 'Reason for rejection',
-            hintText: 'e.g. Blurry image or mismatched registration number',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(
-              reasonCtrl.text.trim().isEmpty
-                  ? 'Rejected by RTO Admin Officer'
-                  : reasonCtrl.text.trim(),
-            ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.statusRed,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Confirm Reject'),
-          ),
-        ],
+      builder: (_) => const _TextPromptDialog(
+        title: 'Reject Certificate',
+        labelText: 'Reason for rejection',
+        hintText: 'e.g. Blurry image or mismatched registration number',
+        confirmLabel: 'Confirm Reject',
+        confirmColor: AppTheme.statusRed,
+        defaultIfEmpty: 'Rejected by RTO Admin Officer',
+        maxLines: 2,
       ),
     );
-    reasonCtrl.dispose();
     if (reason == null) return;
 
-    final res = await ApiService.adminDocumentAction(
-      docId: docId,
-      action: 'reject',
-      rejectionReason: reason,
-    );
-    _handleActionResult(res);
+    setState(() => _submitting = true);
+    try {
+      final res = await ApiService.adminDocumentAction(
+        docId: docId,
+        action: 'reject',
+        rejectionReason: reason,
+      );
+      _handleActionResult(res);
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   Future<void> _editTaxRateDialog(Map<String, dynamic> rate) async {
-    final amountCtrl = TextEditingController(
-      text: rate['tax_amount']?.toString() ?? '',
-    );
-    final newAmount = await showDialog<double>(
+    final text = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('${rate['state_name']} • ${rate['vehicle_type']}'),
-        content: TextField(
-          controller: amountCtrl,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Tariff Amount (₹)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final parsed = double.tryParse(amountCtrl.text.trim());
-              if (parsed != null && parsed >= 0) {
-                Navigator.of(ctx).pop(parsed);
-              }
-            },
-            child: const Text('Save Tariff'),
-          ),
-        ],
+      builder: (_) => _TextPromptDialog(
+        title: '${rate['state_name']} • ${rate['vehicle_type']}',
+        labelText: 'Tariff Amount (₹)',
+        confirmLabel: 'Save Tariff',
+        initialValue: rate['tax_amount']?.toString() ?? '',
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        requireValidNonNegativeNumber: true,
       ),
     );
-    amountCtrl.dispose();
-    if (newAmount == null) return;
+    final newAmount = text == null ? null : double.tryParse(text.trim());
+    if (newAmount == null || newAmount < 0) return;
 
     final res = await ApiService.updateAdminTaxRate(
       stateName: rate['state_name']?.toString() ?? '',
@@ -357,11 +358,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             onPressed: _loadAll,
             tooltip: 'Refresh',
           ),
-          IconButton(
-            icon: const Icon(LucideIcons.logOut, size: 18),
-            onPressed: widget.onLogout,
-            tooltip: 'Sign Out',
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFFFCA5A5),
+                side: const BorderSide(color: Color(0x66EF4444)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              icon: const Icon(LucideIcons.logOut, size: 14),
+              label: const Text(
+                'Sign Out',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              onPressed: widget.onLogout,
+            ),
           ),
+          const SizedBox(width: 8),
         ],
       ),
       body: loading
@@ -523,6 +538,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     final appStatus =
                         v['approval_status']?.toString().toLowerCase() ??
                             'pending';
+                    final driverPhone = v['driver_phone']?.toString() ?? '';
+                    final rejReason = v['rejection_reason']?.toString() ?? '';
                     return Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(14),
@@ -537,13 +554,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Text(
-                                vNo,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 15,
-                                  fontFamily: 'monospace',
-                                  color: AppTheme.textPrimary,
+                              Expanded(
+                                child: Text(
+                                  vNo,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15,
+                                    fontFamily: 'monospace',
+                                    color: AppTheme.textPrimary,
+                                  ),
                                 ),
                               ),
                               _badge(appStatus),
@@ -551,12 +570,24 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${v['driver_name'] ?? 'Driver'} • ${v['type'] ?? ''} • Docs ${v['approved_doc_count'] ?? 0}/${v['doc_count'] ?? 0}',
+                            '${v['driver_name'] ?? 'Driver'}${driverPhone.isNotEmpty ? ' ($driverPhone)' : ''} • ${v['type'] ?? ''} • Docs ${v['approved_doc_count'] ?? 0}/${v['doc_count'] ?? 0}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppTheme.textSecondary,
                             ),
                           ),
+                          if (appStatus == 'rejected' &&
+                              rejReason.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Rejection reason: $rejReason',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.statusRed,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 8,
@@ -564,26 +595,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                             children: [
                               if (appStatus != 'approved')
                                 OutlinedButton(
-                                  onPressed: () =>
-                                      _vehicleAction(vNo, 'approve'),
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _vehicleAction(vNo, 'approve'),
                                   child: const Text('Approve'),
                                 ),
                               if (appStatus != 'rejected')
                                 OutlinedButton(
-                                  onPressed: () =>
-                                      _vehicleAction(vNo, 'reject'),
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _rejectVehicleDialog(vNo),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppTheme.statusRed,
+                                  ),
                                   child: const Text('Reject'),
                                 ),
                               if (appStatus == 'suspended')
                                 OutlinedButton(
-                                  onPressed: () =>
-                                      _vehicleAction(vNo, 'reactivate'),
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _vehicleAction(vNo, 'reactivate'),
                                   child: const Text('Reactivate'),
                                 )
                               else
                                 OutlinedButton(
-                                  onPressed: () =>
-                                      _vehicleAction(vNo, 'suspend'),
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _vehicleAction(vNo, 'suspend'),
                                   child: const Text('Suspend'),
                                 ),
                             ],
@@ -601,6 +639,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Widget _buildDocumentsTab() {
     final filtered = documents.where((d) {
       if (docFilter == 'all') return true;
+      if (docFilter == 'expired') {
+        return (d['status']?.toString().toLowerCase() ?? '') == 'expired';
+      }
       return (d['admin_status']?.toString().toLowerCase() ?? 'pending') ==
           docFilter;
     }).toList();
@@ -611,7 +652,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Wrap(
             spacing: 8,
-            children: ['all', 'pending', 'approved', 'rejected']
+            children: ['all', 'pending', 'approved', 'rejected', 'expired']
                 .map(
                   (f) => ChoiceChip(
                     label: Text(f.toUpperCase()),
@@ -633,8 +674,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                     final adminStatus =
                         d['admin_status']?.toString().toLowerCase() ??
                             'pending';
+                    final validity =
+                        d['status']?.toString().toLowerCase() ?? 'valid';
+                    final isExpired = validity == 'expired';
+                    final rejReason = d['rejection_reason']?.toString() ?? '';
                     final hasFile = d['file_path'] != null &&
                         d['file_path'].toString().trim().isNotEmpty;
+                    final badgeLabel = isExpired
+                        ? 'expired'
+                        : adminStatus == 'approved'
+                            ? 'accepted'
+                            : adminStatus;
                     return Container(
                       margin: const EdgeInsets.only(bottom: 12),
                       padding: const EdgeInsets.all(14),
@@ -659,17 +709,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   ),
                                 ),
                               ),
-                              _badge(adminStatus),
+                              _badge(badgeLabel),
                             ],
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Driver: ${d['driver_name'] ?? ''} • Expiry: ${d['expiry'] ?? 'N/A'} (${d['status'] ?? ''})',
-                            style: const TextStyle(
+                            'Driver: ${d['driver_name'] ?? ''} • Expiry: ${d['expiry'] ?? 'N/A'} • Validity: ${validity.toUpperCase()} • Review: ${adminStatus == 'approved' ? 'Accepted' : adminStatus.toUpperCase()}',
+                            style: TextStyle(
                               fontSize: 12,
-                              color: AppTheme.textSecondary,
+                              color: isExpired
+                                  ? AppTheme.statusRed
+                                  : AppTheme.textSecondary,
                             ),
                           ),
+                          if (adminStatus == 'rejected' &&
+                              rejReason.isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Rejection reason: $rejReason',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.statusRed,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           Wrap(
                             spacing: 8,
@@ -681,21 +745,27 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                                   icon: const Icon(LucideIcons.eye, size: 14),
                                   label: const Text('View File'),
                                 ),
-                              ElevatedButton(
-                                onPressed: () => _approveDocument(d['id']),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.statusGreen,
-                                  foregroundColor: Colors.white,
+                              if (adminStatus != 'approved')
+                                ElevatedButton(
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _approveDocument(d['id']),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppTheme.statusGreen,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: const Text('Approve'),
                                 ),
-                                child: const Text('Approve'),
-                              ),
-                              OutlinedButton(
-                                onPressed: () => _rejectDocumentDialog(d['id']),
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppTheme.statusRed,
+                              if (adminStatus != 'rejected')
+                                OutlinedButton(
+                                  onPressed: _submitting
+                                      ? null
+                                      : () => _rejectDocumentDialog(d['id']),
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppTheme.statusRed,
+                                  ),
+                                  child: const Text('Reject'),
                                 ),
-                                child: const Text('Reject'),
-                              ),
                             ],
                           ),
                         ],
@@ -851,9 +921,9 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   Widget _badge(String status) {
     final s = status.toLowerCase();
-    final Color color = s == 'approved'
+    final Color color = (s == 'approved' || s == 'accepted')
         ? AppTheme.statusGreen
-        : (s == 'rejected' || s == 'suspended')
+        : (s == 'rejected' || s == 'suspended' || s == 'expired')
             ? AppTheme.statusRed
             : AppTheme.statusYellow;
     return Container(
@@ -870,6 +940,97 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           color: color,
         ),
       ),
+    );
+  }
+}
+
+class _TextPromptDialog extends StatefulWidget {
+  final String title;
+  final String labelText;
+  final String? hintText;
+  final String confirmLabel;
+  final Color? confirmColor;
+  final String initialValue;
+  final String? defaultIfEmpty;
+  final int maxLines;
+  final TextInputType? keyboardType;
+  final bool requireValidNonNegativeNumber;
+
+  const _TextPromptDialog({
+    required this.title,
+    required this.labelText,
+    this.hintText,
+    required this.confirmLabel,
+    this.confirmColor,
+    this.initialValue = '',
+    this.defaultIfEmpty,
+    this.maxLines = 1,
+    this.keyboardType,
+    this.requireValidNonNegativeNumber = false,
+  });
+
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        maxLines: widget.maxLines,
+        keyboardType: widget.keyboardType,
+        decoration: InputDecoration(
+          labelText: widget.labelText,
+          hintText: widget.hintText,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () {
+            final text = _controller.text.trim();
+            if (widget.requireValidNonNegativeNumber) {
+              final parsed = double.tryParse(text);
+              if (parsed == null || parsed < 0) return;
+              Navigator.of(context).pop(text);
+              return;
+            }
+            if (text.isEmpty && widget.defaultIfEmpty != null) {
+              Navigator.of(context).pop(widget.defaultIfEmpty);
+            } else {
+              Navigator.of(context).pop(text);
+            }
+          },
+          style: widget.confirmColor != null
+              ? ElevatedButton.styleFrom(
+                  backgroundColor: widget.confirmColor,
+                  foregroundColor: Colors.white,
+                )
+              : null,
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

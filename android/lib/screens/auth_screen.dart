@@ -391,10 +391,6 @@ class _AuthScreenState extends State<AuthScreen> {
                         ],
                       ),
                     ),
-                    if (!kReleaseMode) ...[
-                      const SizedBox(height: 16),
-                      const DebugConnectionDiagnostic(darkSurface: true),
-                    ],
                   ],
                 ),
               ),

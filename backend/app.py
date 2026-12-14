@@ -534,10 +534,15 @@ def register_vehicle():
             else:
                 cursor.execute("INSERT INTO users (name, phone) VALUES (%s, %s)", (name, phone))
                 user_id = cursor.lastrowid
+            initial_approval = 'approved'
         else:
             user_id = claims.get('user_id')
+            initial_approval = 'pending'
 
-        cursor.execute("INSERT INTO vehicles (user_id, vehicle_no, type) VALUES (%s, %s, %s)", (user_id, vehicle_no, vehicle_type))
+        cursor.execute(
+            "INSERT INTO vehicles (user_id, vehicle_no, type, approval_status) VALUES (%s, %s, %s, %s)",
+            (user_id, vehicle_no, vehicle_type, initial_approval)
+        )
         vehicle_id = cursor.lastrowid
 
         docs = [
@@ -1222,8 +1227,11 @@ def signup():
         )
         user_id = cursor.lastrowid
 
-        # Insert vehicle
-        cursor.execute("INSERT INTO vehicles (user_id, vehicle_no, type) VALUES (%s, %s, %s)", (user_id, vehicle_no, truck_type))
+        # Insert vehicle (new driver registrations start pending RTO fleet review)
+        cursor.execute(
+            "INSERT INTO vehicles (user_id, vehicle_no, type, approval_status) VALUES (%s, %s, %s, 'pending')",
+            (user_id, vehicle_no, truck_type)
+        )
         vehicle_id = cursor.lastrowid
 
         # Seed default documents for new vehicle
@@ -1873,6 +1881,10 @@ def ensure_document_columns():
                 cursor.execute("ALTER TABLE documents ADD COLUMN document_number VARCHAR(100) DEFAULT NULL")
             except Exception:
                 pass
+            try:
+                cursor.execute("ALTER TABLE vehicles ADD COLUMN rejection_reason VARCHAR(255) DEFAULT NULL")
+            except Exception:
+                pass
             conn.commit()
             cursor.close()
         except Exception as e:
@@ -1884,6 +1896,17 @@ try:
     ensure_document_columns()
 except Exception:
     pass
+
+
+def _compute_doc_validity(expiry_date, current_status=None):
+    """Evaluate a document's live expiry validity without mixing in admin review state."""
+    if expiry_date and 'not uploaded' not in str(expiry_date).lower():
+        return determine_document_status(str(expiry_date))
+    normalized = str(current_status or '').strip().lower()
+    if normalized in ('valid', 'expiring', 'expired', 'invalid'):
+        return normalized
+    return 'invalid'
+
 
 @app.route('/api/admin/documents', methods=['GET'])
 @require_admin
@@ -1906,6 +1929,9 @@ def get_admin_documents():
         docs = [dict(r) for r in cursor.fetchall()]
         for doc in docs:
             doc['type'] = doc['name']
+            doc['doc_type'] = doc['name']
+            doc['expiry_date'] = doc['expiry']
+            doc['status'] = _compute_doc_validity(doc.get('expiry'), doc.get('status'))
             if not doc.get('admin_status'):
                 doc['admin_status'] = 'approved'
         return jsonify({"status": "success", "documents": docs})
@@ -1918,37 +1944,81 @@ def get_admin_documents():
 @require_admin
 def review_admin_document(doc_id):
     data = request.json or {}
-    action = data.get('action')
-    reason = data.get('rejectionReason')
-    
+    action = str(data.get('action') or '').strip().lower()
+    reason = str(
+        data.get('rejectionReason')
+        or data.get('rejection_reason')
+        or data.get('reason')
+        or data.get('remarks')
+        or ''
+    ).strip()
+
+    if action not in ('approve', 'reject'):
+        return jsonify({"error": "Invalid action. Use 'approve' or 'reject'."}), 400
+
     conn = get_db_connection()
     if not conn:
         return jsonify({"error": "Database connection failed"}), 500
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT id, expiry_date FROM documents WHERE id = %s", (doc_id,))
+        cursor.execute("""
+            SELECT d.id, d.doc_type, d.expiry_date, d.status,
+                   COALESCE(d.admin_status, 'approved') as admin_status,
+                   v.vehicle_no
+            FROM documents d
+            LEFT JOIN vehicles v ON d.vehicle_id = v.id
+            WHERE d.id = %s
+        """, (doc_id,))
         doc = cursor.fetchone()
         if not doc:
             return jsonify({"error": "Document not found"}), 404
-            
+
+        target_admin_status = 'approved' if action == 'approve' else 'rejected'
+        if str(doc.get('admin_status') or '').lower() == target_admin_status:
+            return jsonify({"error": f"Document is already {target_admin_status}."}), 409
+
+        # Keep expiry validity strictly independent of the review decision.
+        validity = _compute_doc_validity(doc.get('expiry_date'), doc.get('status'))
         if action == 'approve':
-            validity = determine_document_status(doc.get('expiry_date'))
+            saved_reason = None
             cursor.execute("""
                 UPDATE documents 
                 SET admin_status = 'approved', status = %s, rejection_reason = NULL 
                 WHERE id = %s
             """, (validity, doc_id))
-        elif action == 'reject':
+        else:
+            saved_reason = reason or 'Document rejected by RTO inspector verification.'
             cursor.execute("""
                 UPDATE documents 
-                SET admin_status = 'rejected', status = 'invalid', rejection_reason = %s 
+                SET admin_status = 'rejected', status = %s, rejection_reason = %s 
                 WHERE id = %s
-            """, (reason or 'Document rejected by RTO inspector verification.', doc_id))
-        else:
-            return jsonify({"error": "Invalid action. Use 'approve' or 'reject'."}), 400
-            
+            """, (validity, saved_reason, doc_id))
+
+        admin_id = g.admin_claims.get('id') or g.admin_claims.get('admin_id') or 1
+        admin_name = g.admin_claims.get('name') or 'RTO Admin Officer'
+        plate = doc.get('vehicle_no') or f"DOC-{doc_id}"
+        detail_suffix = f" ({saved_reason})" if saved_reason else (
+            " [Validity: Expired]" if validity == 'expired' else ""
+        )
+        cursor.execute("""
+            INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, details)
+            VALUES (%s, %s, %s, 'document', %s, %s)
+        """, (
+            admin_id,
+            admin_name,
+            f"DOCUMENT_{action.upper()}",
+            str(doc_id),
+            f"{doc.get('doc_type') or 'Document'} for {plate} {action}d{detail_suffix}."
+        ))
+
         conn.commit()
-        return jsonify({"status": "success", "message": f"Document {action}d successfully"})
+        return jsonify({
+            "status": "success",
+            "message": f"Document {action}d successfully",
+            "admin_status": target_admin_status,
+            "document_status": validity,
+            "rejection_reason": saved_reason
+        })
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500
@@ -2109,30 +2179,72 @@ def get_admin_dashboard_stats():
 
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("SELECT COUNT(*) as count FROM vehicles")
-        total_v = cursor.fetchone()['count']
+        cursor.execute("""
+            SELECT id, COALESCE(approval_status, 'approved') as approval_status
+            FROM vehicles
+        """)
+        vehicle_rows = cursor.fetchall()
+        seen_vehicle_ids = set()
+        total_v = 0
+        pending_v = 0
+        approved_v = 0
+        rejected_v = 0
+        suspended_v = 0
+        for vr in vehicle_rows:
+            vid = vr.get('id')
+            if vid is not None and vid in seen_vehicle_ids:
+                continue
+            if vid is not None:
+                seen_vehicle_ids.add(vid)
+            total_v += 1
+            st = str(vr.get('approval_status') or 'approved').strip().lower()
+            if st == 'pending':
+                pending_v += 1
+            elif st == 'rejected':
+                rejected_v += 1
+            elif st == 'suspended':
+                suspended_v += 1
+            else:
+                approved_v += 1
 
         cursor.execute("SELECT COUNT(*) as count FROM users")
         total_d = cursor.fetchone()['count']
 
-        cursor.execute("SELECT COUNT(*) as count FROM documents WHERE admin_status = 'pending'")
-        pending_docs = cursor.fetchone()['count']
+        cursor.execute("""
+            SELECT id, status, expiry_date, COALESCE(admin_status, 'approved') as admin_status
+            FROM documents
+        """)
+        doc_rows = cursor.fetchall()
+        seen_doc_ids = set()
+        pending_docs = 0
+        rejected_docs = 0
+        expiring_docs = 0
+        expired_docs = 0
+        for dr in doc_rows:
+            did = dr.get('id')
+            if did is not None and did in seen_doc_ids:
+                continue
+            if did is not None:
+                seen_doc_ids.add(did)
+            review_st = str(dr.get('admin_status') or 'approved').strip().lower()
+            if review_st == 'pending':
+                pending_docs += 1
+            elif review_st == 'rejected':
+                rejected_docs += 1
 
-        cursor.execute("SELECT COUNT(*) as count FROM documents WHERE admin_status = 'rejected'")
-        rejected_docs = cursor.fetchone()['count']
-
-        cursor.execute("SELECT COUNT(*) as count FROM documents WHERE status = 'expiring'")
-        expiring_docs = cursor.fetchone()['count']
-
-        cursor.execute("SELECT COUNT(*) as count FROM documents WHERE status = 'expired'")
-        expired_docs = cursor.fetchone()['count']
+            validity = _compute_doc_validity(dr.get('expiry_date'), dr.get('status'))
+            if validity == 'expired':
+                expired_docs += 1
+            elif validity == 'expiring':
+                expiring_docs += 1
 
         cursor.execute("SELECT admin_name, action, target_type, target_id, details, created_at FROM audit_logs ORDER BY created_at DESC LIMIT 8")
         activities = [dict(r) for r in cursor.fetchall()]
 
         cursor.execute("""
             SELECT v.vehicle_no, v.type, u.name as driver_name, u.phone as driver_phone,
-                   COALESCE(v.approval_status, 'approved') as approval_status
+                   COALESCE(v.approval_status, 'approved') as approval_status,
+                   v.rejection_reason
             FROM vehicles v
             JOIN users u ON v.user_id = u.id
             ORDER BY v.id DESC LIMIT 6
@@ -2144,9 +2256,11 @@ def get_admin_dashboard_stats():
             "stats": {
                 "total_vehicles": total_v,
                 "total_drivers": total_d,
-                "pending_vehicle_approvals": 1,
+                "pending_vehicle_approvals": pending_v,
                 "pending_document_approvals": pending_docs,
-                "approved_vehicles": total_v - 1 if total_v > 1 else total_v,
+                "approved_vehicles": approved_v,
+                "rejected_vehicles": rejected_v,
+                "suspended_vehicles": suspended_v,
                 "rejected_documents": rejected_docs,
                 "expiring_documents": expiring_docs,
                 "expired_documents": expired_docs
@@ -2171,6 +2285,7 @@ def get_admin_all_vehicles():
         cursor.execute("""
             SELECT v.id, v.vehicle_no, v.type, u.name as driver_name, u.phone as driver_phone,
                    COALESCE(v.approval_status, 'approved') as approval_status,
+                   v.rejection_reason,
                    u.identity_status,
                    (SELECT COUNT(*) FROM documents d WHERE d.vehicle_id = v.id) as doc_count,
                    (SELECT COUNT(*) FROM documents d WHERE d.vehicle_id = v.id AND d.admin_status = 'approved') as approved_doc_count,
@@ -2191,9 +2306,14 @@ def get_admin_all_vehicles():
 @require_admin
 def admin_vehicle_action(vehicle_no):
     data = request.json or {}
-    action = data.get('action')
-    remarks = data.get('remarks', '')
-    admin_name = data.get('adminName', 'Admin Inspector')
+    action = str(data.get('action') or '').strip().lower()
+    remarks = str(
+        data.get('rejectionReason')
+        or data.get('rejection_reason')
+        or data.get('remarks')
+        or data.get('reason')
+        or ''
+    ).strip()
 
     status_map = {
         'approve': 'approved',
@@ -2204,7 +2324,7 @@ def admin_vehicle_action(vehicle_no):
 
     new_status = status_map.get(action)
     if not new_status:
-        return jsonify({"error": "Invalid action"}), 400
+        return jsonify({"error": "Invalid action. Use 'approve', 'reject', 'suspend', or 'reactivate'."}), 400
 
     conn = get_db_connection()
     if not conn:
@@ -2212,13 +2332,41 @@ def admin_vehicle_action(vehicle_no):
 
     try:
         cursor = conn.cursor(dictionary=True)
-        cursor.execute("UPDATE vehicles SET approval_status = %s WHERE vehicle_no = %s", (new_status, vehicle_no))
+        cursor.execute("""
+            SELECT id, vehicle_no, COALESCE(approval_status, 'approved') as approval_status
+            FROM vehicles
+            WHERE REPLACE(UPPER(vehicle_no), ' ', '') = %s
+        """, (normalize_plate(vehicle_no),))
+        vehicle = cursor.fetchone()
+        if not vehicle:
+            return jsonify({"error": "Vehicle not found"}), 404
+
+        if str(vehicle.get('approval_status') or '').lower() == new_status:
+            return jsonify({"error": f"Vehicle {vehicle['vehicle_no']} is already {new_status}."}), 409
+
+        saved_reason = (remarks or 'Rejected by RTO authority.') if action == 'reject' else None
+        cursor.execute(
+            "UPDATE vehicles SET approval_status = %s, rejection_reason = %s WHERE id = %s",
+            (new_status, saved_reason, vehicle['id'])
+        )
+
+        admin_id = g.admin_claims.get('id') or g.admin_claims.get('admin_id') or 1
+        admin_name = g.admin_claims.get('name') or 'RTO Admin Officer'
+        audit_detail = (
+            f"Vehicle {vehicle['vehicle_no']} {action}d"
+            + (f": {saved_reason}" if saved_reason else f" ({remarks})" if remarks else " by RTO authority.")
+        )
         cursor.execute("""
             INSERT INTO audit_logs (admin_id, admin_name, action, target_type, target_id, details)
-            VALUES (1, %s, %s, 'vehicle', %s, %s)
-        """, (admin_name, f'VEHICLE_{action.upper()}', vehicle_no, remarks or f'Vehicle {action}d by RTO authority.'))
+            VALUES (%s, %s, %s, 'vehicle', %s, %s)
+        """, (admin_id, admin_name, f'VEHICLE_{action.upper()}', vehicle['vehicle_no'], audit_detail))
         conn.commit()
-        return jsonify({"status": "success", "message": f"Vehicle {vehicle_no} {action}d successfully."})
+        return jsonify({
+            "status": "success",
+            "message": f"Vehicle {vehicle['vehicle_no']} {action}d successfully.",
+            "approval_status": new_status,
+            "rejection_reason": saved_reason
+        })
     except Exception as e:
         conn.rollback()
         return jsonify({"error": str(e)}), 500

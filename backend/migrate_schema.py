@@ -156,6 +156,9 @@ def run_migrations():
         if not _column_exists(cursor, 'vehicles', 'approval_status'):
             cursor.execute("ALTER TABLE vehicles ADD COLUMN approval_status VARCHAR(20) DEFAULT 'approved'")
             print("Added approval_status to vehicles table.")
+        if not _column_exists(cursor, 'vehicles', 'rejection_reason'):
+            cursor.execute("ALTER TABLE vehicles ADD COLUMN rejection_reason VARCHAR(255) DEFAULT NULL")
+            print("Added rejection_reason to vehicles table.")
 
         # 8. Trips required columns
         if not _column_exists(cursor, 'trips', 'total_tax'):

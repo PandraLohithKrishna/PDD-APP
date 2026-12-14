@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:bpass/main.dart';
+import 'package:bpass/screens/admin_dashboard_screen.dart';
 import 'package:bpass/screens/dashboard_screen.dart';
 import 'package:bpass/screens/documents_screen.dart';
 import 'package:bpass/screens/main_scaffold.dart';
@@ -882,5 +883,206 @@ void main() {
 
     // Unmount MainScaffold cleanly so IndexedStack QRScannerScreen timer cancels before teardown.
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'AdminDashboardScreen displays accurate counts, fleet approve/reject with reason, and separates expired status from accepted review',
+      (WidgetTester tester) async {
+    ApiService.setAdminToken('admin-test-token');
+    final vehiclesList = <Map<String, dynamic>>[
+      {
+        'id': 1,
+        'vehicle_no': 'MH 01 AB 1234',
+        'type': 'Heavy Wheeler',
+        'driver_name': 'Ravi Kumar',
+        'driver_phone': '9876543210',
+        'approval_status': 'pending',
+        'rejection_reason': null,
+        'doc_count': 2,
+        'approved_doc_count': 1,
+      },
+      {
+        'id': 2,
+        'vehicle_no': 'GJ 08 AS 5432',
+        'type': 'Medium Wheeler',
+        'driver_name': 'Sita Devi',
+        'driver_phone': '9123456780',
+        'approval_status': 'rejected',
+        'rejection_reason': 'RC chassis mismatch',
+        'doc_count': 1,
+        'approved_doc_count': 0,
+      },
+    ];
+    final docsList = <Map<String, dynamic>>[
+      {
+        'id': 101,
+        'vehicle_no': 'MH 01 AB 1234',
+        'driver_name': 'Ravi Kumar',
+        'name': 'Insurance Policy',
+        'expiry': '2024-01-01',
+        'status': 'expired',
+        'admin_status': 'approved',
+        'file_path': 'uploads/ins.pdf',
+      },
+      {
+        'id': 102,
+        'vehicle_no': 'MH 01 AB 1234',
+        'driver_name': 'Ravi Kumar',
+        'name': 'Vehicle RC',
+        'expiry': '2030-05-01',
+        'status': 'valid',
+        'admin_status': 'pending',
+        'file_path': 'uploads/rc.pdf',
+      },
+    ];
+
+    ApiService.setClientForTesting(
+      MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/admin/dashboard/stats')) {
+          final pendingV = vehiclesList
+              .where((v) => v['approval_status'] == 'pending')
+              .length;
+          final pendingD =
+              docsList.where((d) => d['admin_status'] == 'pending').length;
+          final expiredD =
+              docsList.where((d) => d['status'] == 'expired').length;
+          return http.Response(
+            jsonEncode({
+              'status': 'success',
+              'stats': {
+                'total_vehicles': vehiclesList.length,
+                'pending_vehicle_approvals': pendingV,
+                'pending_document_approvals': pendingD,
+                'expired_documents': expiredD,
+              },
+              'recent_activities': [],
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/admin/vehicles/all')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'vehicles': vehiclesList}),
+            200,
+          );
+        }
+        if (path.contains('/admin/vehicles/') && path.endsWith('/action')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final action = body['action']?.toString() ?? '';
+          if (request.url.path.contains('MH') && action == 'reject') {
+            vehiclesList[0]['approval_status'] = 'rejected';
+            vehiclesList[0]['rejection_reason'] =
+                body['remarks']?.toString() ?? 'Rejected';
+          } else if (request.url.path.contains('GJ') && action == 'approve') {
+            vehiclesList[1]['approval_status'] = 'approved';
+            vehiclesList[1]['rejection_reason'] = null;
+          }
+          return http.Response(
+            jsonEncode({'status': 'success', 'message': 'Updated'}),
+            200,
+          );
+        }
+        if (path.endsWith('/admin/documents')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'documents': docsList}),
+            200,
+          );
+        }
+        if (path.contains('/admin/documents/') && path.endsWith('/action')) {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          if (body['action'] == 'reject') {
+            docsList[1]['admin_status'] = 'rejected';
+            docsList[1]['rejection_reason'] = body['rejectionReason'];
+          }
+          return http.Response(
+            jsonEncode({'status': 'success', 'message': 'Document updated'}),
+            200,
+          );
+        }
+        if (path.endsWith('/admin/tax-rates')) {
+          return http.Response(
+              jsonEncode({'status': 'success', 'rates': []}), 200);
+        }
+        if (path.endsWith('/admin/audit-logs')) {
+          return http.Response(
+              jsonEncode({'status': 'success', 'logs': []}), 200);
+        }
+        return http.Response('{}', 404);
+      }),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AdminDashboardScreen(
+          user: const {
+            'name': 'Inspector Rao',
+            'role': 'SUPER_ADMIN',
+            'department': 'MoRTH',
+          },
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Total Fleet'), findsOneWidget);
+    expect(find.text('Pending Vehicles'), findsOneWidget);
+    expect(find.text('Pending Docs'), findsOneWidget);
+    expect(find.text('Expired Docs'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+
+    // Switch to Fleet tab -> verify existing rejected vehicle displays its rejection reason.
+    await tester.tap(find.text('Fleet'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rejection reason: RC chassis mismatch'), findsOneWidget);
+
+    // Reject pending MH vehicle with custom reason.
+    await tester.tap(find.text('Reject').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Permit expired');
+    await tester.tap(find.text('Confirm Reject'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rejection reason: Permit expired'), findsOneWidget);
+
+    // Approve GJ vehicle and confirm status transitions cleanly to APPROVED.
+    await tester.tap(find.text('Approve').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Rejection reason: RC chassis mismatch'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('APPROVED'),
+      ),
+      findsOneWidget,
+    );
+
+    // Switch to Docs tab -> expired+accepted doc MUST show EXPIRED badge (not APPROVED).
+    await tester.tap(find.text('Docs'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('EXPIRED'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(ListView),
+        matching: find.text('APPROVED'),
+      ),
+      findsNothing,
+    );
+    expect(find.textContaining('Review: Accepted'), findsOneWidget);
+
+    // Reject pending RC document with reason and verify saved reason displays.
+    await tester.tap(find.text('Reject').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, 'Blurred RC hologram');
+    await tester.tap(find.text('Confirm Reject'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rejection reason: Blurred RC hologram'), findsOneWidget);
   });
 }

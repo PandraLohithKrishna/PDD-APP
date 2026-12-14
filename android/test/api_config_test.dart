@@ -30,27 +30,23 @@ void main() {
       );
     });
 
-    test(
-        'API_ENV=local stays on localhost even if API_BASE_URL is also defined',
-        () {
+    test('explicit API_BASE_URL takes precedence over environment presets', () {
       final url = ApiConfig.resolveBaseUrl(
-        explicitUrl: 'http://192.0.2.10:5000/api',
+        explicitUrl: 'http://192.168.1.11:5000/api',
         environment: 'local',
         isRelease: false,
       );
-      expect(url, 'http://localhost:5000/api');
+      expect(url, 'http://192.168.1.11:5000/api');
       expect(
         ApiConfig.resolveModeLabel(
-          explicitUrl: 'http://192.0.2.10:5000/api',
+          explicitUrl: 'http://192.168.1.11:5000/api',
           environment: 'local',
         ),
-        'USB Reverse (localhost)',
+        'Custom API_BASE_URL',
       );
     });
 
-    test(
-        'explicit API_BASE_URL overrides non-local environment and strips trailing slash',
-        () {
+    test('explicit API_BASE_URL strips trailing slashes', () {
       final url = ApiConfig.resolveBaseUrl(
         explicitUrl: 'https://staging.example.com/api///',
         environment: 'emulator',

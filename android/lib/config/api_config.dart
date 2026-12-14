@@ -24,22 +24,19 @@ class ApiConfig {
 
   static String get explicitBaseUrlOverride => _dartDefineBaseUrl.trim();
 
-  static bool get hasIgnoredExplicitOverride =>
-      _dartDefineEnv.trim().toLowerCase() == 'local' &&
-      _dartDefineBaseUrl.trim().isNotEmpty;
+  static bool get hasIgnoredExplicitOverride => false;
 
   static String resolveModeLabel({
     String? explicitUrl,
     String? environment,
     bool isRelease = false,
   }) {
-    final env = (environment ?? '').trim().toLowerCase();
-    // Documented USB-local mode takes precedence so an old API_BASE_URL cannot hijack it.
-    if (env == 'local') return 'USB Reverse (localhost)';
     final trimmedExplicit = (explicitUrl ?? '').trim();
     if (trimmedExplicit.isNotEmpty) {
       return 'Custom API_BASE_URL';
     }
+    final env = (environment ?? '').trim().toLowerCase();
+    if (env == 'local') return 'USB Reverse (localhost)';
     if (env == 'prod' || env == 'production') return 'Production HTTPS';
     if (env == 'emulator') return 'Android Emulator (10.0.2.2)';
     return isRelease ? 'Production HTTPS' : 'Emulator Default (10.0.2.2)';
@@ -48,8 +45,8 @@ class ApiConfig {
   /// Resolves the backend API base URL.
   ///
   /// Precedence:
-  /// 1. `API_ENV=local` -> `http://localhost:5000/api` (protected from accidental `API_BASE_URL` overrides)
-  /// 2. Explicit `API_BASE_URL` (e.g. HTTPS staging builds)
+  /// 1. Explicit `API_BASE_URL` (e.g. Wi-Fi IP `http://192.168.x.x:5000/api`)
+  /// 2. `API_ENV=local` -> `http://localhost:5000/api`
   /// 3. `API_ENV=emulator|prod|production`
   /// 4. Build default: Release -> HTTPS production, Debug -> Android Emulator `10.0.2.2`
   static String resolveBaseUrl({
@@ -57,14 +54,14 @@ class ApiConfig {
     String? environment,
     bool isRelease = false,
   }) {
-    final env = (environment ?? '').trim().toLowerCase();
-    if (env == 'local') {
-      return localBaseUrl;
-    }
-
     final trimmedExplicit = (explicitUrl ?? '').trim();
     if (trimmedExplicit.isNotEmpty) {
       return trimmedExplicit.replaceAll(RegExp(r'/+$'), '');
+    }
+
+    final env = (environment ?? '').trim().toLowerCase();
+    if (env == 'local') {
+      return localBaseUrl;
     }
 
     if (env == 'prod' || env == 'production') {

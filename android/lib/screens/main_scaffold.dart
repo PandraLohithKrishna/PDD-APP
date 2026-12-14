@@ -43,39 +43,7 @@ class _MainScaffoldState extends State<MainScaffold> {
     }
   }
 
-  void _showDebugSheet() {
-    if (kReleaseMode) return;
-    showModalBottomSheet<void>(
-      context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      builder: (_) => const Padding(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              'Developer API Diagnostic',
-              style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary,
-              ),
-            ),
-            SizedBox(height: 6),
-            Text(
-              'Only shown in debug builds. Release APKs always use HTTPS production.',
-              style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-            ),
-            SizedBox(height: 12),
-            DebugConnectionDiagnostic(),
-          ],
-        ),
-      ),
-    );
-  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -239,26 +207,25 @@ class _MainScaffoldState extends State<MainScaffold> {
           ],
         ),
         actions: [
-          if (!kReleaseMode)
-            IconButton(
-              icon: const Icon(
-                LucideIcons.terminal,
-                size: 18,
-                color: AppTheme.primary,
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.statusRed,
+                side: BorderSide(color: AppTheme.statusRed.withOpacity(0.35)),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              tooltip: 'Debug API Diagnostic',
-              onPressed: _showDebugSheet,
+              icon: const Icon(LucideIcons.logOut, size: 14),
+              label: const Text(
+                'Sign Out',
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+              onPressed: widget.onLogout,
             ),
-          IconButton(
-            icon: const Icon(
-              LucideIcons.logOut,
-              size: 19,
-              color: AppTheme.textSecondary,
-            ),
-            tooltip: 'Sign Out',
-            onPressed: widget.onLogout,
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 10),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
