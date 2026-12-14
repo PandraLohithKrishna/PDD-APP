@@ -28,14 +28,26 @@ def _compute_score(counts: Counter) -> int:
     return max(0, 100 - penalty)
 
 
+def _safe_load_json(path: Path, default):
+    if not path.is_file():
+        return default
+    raw = path.read_text(encoding="utf-8", errors="ignore").strip()
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except Exception:
+        return default
+
+
 def _ingest_external_scanners(repo_root: Path, findings: list[dict], deps: list[dict]) -> dict:
     """Ingest optional Semgrep / Trivy / Gitleaks / pip-audit JSON outputs if produced by CI."""
     scans_dir = repo_root / "Vulnerability Test Results" / "raw-scans"
     tool_status = {}
 
     semgrep_path = scans_dir / "semgrep.json"
-    if semgrep_path.is_file():
-        data = json.loads(semgrep_path.read_text(encoding="utf-8", errors="ignore"))
+    data = _safe_load_json(semgrep_path, None)
+    if isinstance(data, dict):
         results = data.get("results", [])
         tool_status["Semgrep"] = f"Executed ({len(results)} rule matches)"
         for item in results:
@@ -57,8 +69,8 @@ def _ingest_external_scanners(repo_root: Path, findings: list[dict], deps: list[
         tool_status["Semgrep"] = "Not executed locally (configured in .github/workflows/security-review.yml)"
 
     trivy_path = scans_dir / "trivy.json"
-    if trivy_path.is_file():
-        data = json.loads(trivy_path.read_text(encoding="utf-8", errors="ignore"))
+    data = _safe_load_json(trivy_path, None)
+    if isinstance(data, dict):
         vuln_count = 0
         for res in data.get("Results", []):
             for v in res.get("Vulnerabilities", []) or []:
@@ -80,8 +92,8 @@ def _ingest_external_scanners(repo_root: Path, findings: list[dict], deps: list[
         tool_status["Trivy"] = "Not executed locally (configured in .github/workflows/security-review.yml)"
 
     gitleaks_path = scans_dir / "gitleaks.json"
-    if gitleaks_path.is_file():
-        leaks = json.loads(gitleaks_path.read_text(encoding="utf-8", errors="ignore"))
+    leaks = _safe_load_json(gitleaks_path, None)
+    if isinstance(leaks, list):
         tool_status["Gitleaks"] = f"Executed ({len(leaks)} findings)"
         for lk in leaks:
             findings.append({
@@ -100,8 +112,8 @@ def _ingest_external_scanners(repo_root: Path, findings: list[dict], deps: list[
         tool_status["Gitleaks"] = "Not executed locally (configured in .github/workflows/security-review.yml)"
 
     pip_audit_path = scans_dir / "pip-audit.json"
-    if pip_audit_path.is_file():
-        pa = json.loads(pip_audit_path.read_text(encoding="utf-8", errors="ignore"))
+    pa = _safe_load_json(pip_audit_path, None)
+    if isinstance(pa, dict):
         pa_count = 0
         for dep in pa.get("dependencies", []):
             for v in dep.get("vulns", []) or []:
