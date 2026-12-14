@@ -33,3 +33,8 @@ __pycache__/
 # Android / Gradle build caches
 .gradle/
 **/build/
+
+# Generated QA runtime artifacts (re-generated cleanly on each run)
+qa-automation/reports/
+.pytest_cache/
+**/.pytest_cache/

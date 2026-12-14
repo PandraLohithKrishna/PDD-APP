@@ -1,0 +1,98 @@
+name: BorderPass 300+ Selenium, API, Load & Vulnerability QA Suite
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  borderpass-full-qa-suite:
+    name: BorderPass QA — 300 Selenium + 300 API + Load + Vulnerability + Excel
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "website/package-lock.json"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: Install Python QA & Backend Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r qa-automation/requirements.txt semgrep pip-audit
+
+      - name: Verify Chrome Browser for Headless Selenium
+        run: google-chrome --version || chromium-browser --version
+
+      - name: Lint & Build BorderPass Website
+        working-directory: website
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
+      - name: Run 300 API Integration Test Cases
+        working-directory: qa-automation
+        run: |
+          mkdir -p reports
+          pytest test_api_300.py -v --junitxml=reports/api-junit.xml
+
+      - name: Run Concurrent Load & Performance Testing
+        working-directory: qa-automation
+        run: |
+          python run_load_test.py --requests 100 --concurrency 25 --out reports/load-results.json
+
+      - name: Run 300 Headless Chrome Selenium E2E Test Cases
+        working-directory: qa-automation
+        run: |
+          pytest test_selenium_300.py -v --junitxml=reports/selenium-junit.xml
+
+      - name: Run Vulnerability Scans (Gitleaks, Semgrep, Trivy, pip-audit & Live DAST)
+        run: |
+          mkdir -p "Vulnerability Test Results/raw-scans"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o /tmp/gitleaks.tar.gz
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks detect --no-git --config .gitleaks.toml --source . --report-format json --report-path "Vulnerability Test Results/raw-scans/gitleaks.json" --exit-code 0 || true
+          semgrep scan --config auto --json --output "Vulnerability Test Results/raw-scans/semgrep.json" . || true
+          pip-audit -r backend/requirements.txt --format json --output "Vulnerability Test Results/raw-scans/pip-audit.json" || true
+          export BORDERPASS_SECRET_KEY=$(python -c "import secrets; print(secrets.token_hex(32))")
+          (cd backend && python -c "from app import app; app.run(host='127.0.0.1', port=5000, debug=False)") > /tmp/dast-api.log 2>&1 &
+          BACKEND_PID=$!
+          sleep 3
+          python scripts/security/dast_probe.py --base-url "http://127.0.0.1:5000" --out "Vulnerability Test Results/raw-scans/dast.json" || true
+          kill "$BACKEND_PID" >/dev/null 2>&1 || true
+
+      - name: Generate Multi-Tab Excel Workbook & Publish Execution Dashboard Summary
+        run: |
+          python qa-automation/generate_master_excel_and_summary.py \
+            --reports-dir qa-automation/reports \
+            --dast-json "Vulnerability Test Results/raw-scans/dast.json"
+          cat qa-automation/reports/github_step_summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Multi-Tab BorderPass Excel Test Report & Raw Metrics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: BorderPass-Test-Execution-Report-Excel
+          path: |
+            qa-automation/reports/BorderPass_Test_Execution_Report.xlsx
+            qa-automation/reports/github_step_summary.md
+            qa-automation/reports/*.json
+            qa-automation/reports/*.xml
+          retention-days: 30

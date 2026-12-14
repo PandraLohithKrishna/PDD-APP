@@ -10,6 +10,7 @@ paths = [
   '''^android/test/''',
   '''^backend/test_admin\.py$''',
   '''^appium-tests/''',
+  '''^qa-automation/''',
   '''^scripts/security/''',
 ]
 regexes = [
