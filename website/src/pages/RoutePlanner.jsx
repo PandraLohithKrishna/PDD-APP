@@ -2,9 +2,9 @@ import { Fragment, useState, useEffect, useCallback } from 'react';
 import {
   Navigation, Loader2, AlertCircle,
   CheckCircle2, ChevronRight,
-  ArrowRight, BookOpen, Layers
+  ArrowRight, BookOpen, Layers, Download
 } from 'lucide-react';
-import { analyzeRoute, startJourney, getCompliance } from '../services/api';
+import { analyzeRoute, startJourney, getCompliance, getStateTaxDatasetUrl } from '../services/api';
 import { setMonitoringRoute } from '../services/alertService';
 import { getOfficialStateTax, getOfficialStateAct } from '../utils/govtTaxRates';
 import { useNavigate } from 'react-router-dom';
@@ -216,13 +216,23 @@ const RoutePlanner = ({ activeVehicle }) => {
   return (
     <div className="animate-fade-in">
       {/* Title */}
-      <div style={{ marginBottom: '28px' }}>
-        <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-          Interstate Corridor Route & Tax Planner
-        </h1>
-        <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginTop: '4px' }}>
-          Statutory Parivahan checkpost rates derived directly from State Motor Vehicles Taxation Acts across India.
-        </p>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap', marginBottom: '28px' }}>
+        <div>
+          <h1 style={{ fontSize: '1.75rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+            Interstate Corridor Route & Tax Planner
+          </h1>
+          <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', marginTop: '4px' }}>
+            Statutory Parivahan checkpost rates derived directly from State Motor Vehicles Taxation Acts across India.
+          </p>
+        </div>
+        <a
+          href={getStateTaxDatasetUrl()}
+          download="borderpass_28_state_tax_rates.csv"
+          className="btn btn-secondary btn-sm"
+          style={{ textDecoration: 'none', whiteSpace: 'nowrap' }}
+        >
+          <Download size={14} /> Download 28-State Dataset (CSV)
+        </a>
       </div>
 
       {error && (

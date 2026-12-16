@@ -77,5 +77,35 @@ void main() {
         'https://borderpass-backend.onrender.com/api',
       );
     });
+
+    test('buildQrVerifyUrl encodes LAN verify link matching website QR format',
+        () {
+      expect(
+        ApiConfig.buildQrVerifyUrl(
+          vehicleNo: 'mh 01 ab 1234',
+          passToken: 'tok+1',
+          lanIp: '192.168.1.50',
+          apiBaseUrl: 'http://localhost:5000/api',
+        ),
+        'http://192.168.1.50:5173/verify/MH%2001%20AB%201234?token=tok%2B1',
+      );
+      expect(
+        ApiConfig.buildQrVerifyUrl(
+          vehicleNo: 'MH 01 AB 1234',
+          passToken: 'abc',
+          explicitWebUrl: 'https://bpass.example.com/',
+        ),
+        'https://bpass.example.com/verify/MH%2001%20AB%201234?token=abc',
+      );
+      expect(
+        ApiConfig.buildQrVerifyUrl(
+          vehicleNo: 'GJ 08 AS 5432',
+          passToken: 'tok123',
+          lanIp: '127.0.0.1',
+          apiBaseUrl: 'http://10.0.2.2:5000/api',
+        ),
+        'http://localhost:5173/verify/GJ%2008%20AS%205432?token=tok123',
+      );
+    });
   });
 }

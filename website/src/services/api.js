@@ -451,3 +451,5 @@ export const getTaxAnalytics = async (vehicleNo) => {
     return { status: 'error', analytics: [] };
   }
 };
+
+export const getStateTaxDatasetUrl = () => `${API_BASE_URL}/tax-rates/dataset`;

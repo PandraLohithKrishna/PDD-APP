@@ -462,6 +462,13 @@ class ApiService {
     );
   }
 
+  static Future<Map<String, dynamic>> getNetworkInfo() async {
+    return _get(
+      '/network-info',
+      defaultError: 'Failed to resolve network info',
+    );
+  }
+
   // Kept for backward compatibility if called elsewhere; points to wallet ledger endpoint.
   static Future<Map<String, dynamic>> getWallet(String vehicleNo) =>
       getWalletBalance(vehicleNo);

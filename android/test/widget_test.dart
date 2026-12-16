@@ -30,7 +30,7 @@ void main() {
   testWidgets(
       'AuthScreen renders Driver and Admin portals without hardcoded secrets',
       (WidgetTester tester) async {
-    await tester.pumpWidget(const BPassApp());
+    await tester.pumpWidget(const BPassApp(autoRestoreSession: false));
 
     expect(find.text('BorderPass'), findsOneWidget);
     expect(find.text('Unified Transit Clearance'), findsOneWidget);
@@ -288,6 +288,12 @@ void main() {
             200,
           );
         }
+        if (request.url.path.contains('/network-info')) {
+          return http.Response(
+            jsonEncode({'status': 'success', 'lan_ip': '192.168.1.50'}),
+            200,
+          );
+        }
         return http.Response(
             jsonEncode({'status': 'success', 'vehicles': []}), 200);
       }),
@@ -305,6 +311,9 @@ void main() {
     expect(find.text('Pollution Under Control (PUC)'), findsOneWidget);
     expect(find.text('Fitness Certificate'), findsOneWidget);
     expect(find.textContaining('Issue Fresh'), findsNothing);
+    expect(find.text('Checkpost Terminal'), findsNothing);
+    expect(find.text('Checkpost Plaza Terminal'), findsNothing);
+    expect(find.text('Biometric Face Verify'), findsNothing);
     expect(complianceCalls, 1);
 
     // Advance past the transparent pre-expiry refresh window (300 - 45 = 255s).

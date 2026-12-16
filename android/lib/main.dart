@@ -36,15 +36,20 @@ Future<Map<String, dynamic>?> restoreServerSession() async {
   return null;
 }
 
-void main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  final initialUser = await restoreServerSession();
-  runApp(BPassApp(initialUser: initialUser));
+  runApp(const BPassApp());
 }
 
 class BPassApp extends StatefulWidget {
   final Map<String, dynamic>? initialUser;
-  const BPassApp({super.key, this.initialUser});
+  final bool autoRestoreSession;
+
+  const BPassApp({
+    super.key,
+    this.initialUser,
+    this.autoRestoreSession = true,
+  });
 
   @override
   State<BPassApp> createState() => _BPassAppState();
@@ -52,16 +57,44 @@ class BPassApp extends StatefulWidget {
 
 class _BPassAppState extends State<BPassApp> {
   Map<String, dynamic>? _user;
+  bool _initializing = true;
 
   @override
   void initState() {
     super.initState();
-    _user = widget.initialUser;
+    if (widget.initialUser != null) {
+      _user = widget.initialUser;
+      _initializing = false;
+    } else if (widget.autoRestoreSession) {
+      _restoreSession();
+    } else {
+      _initializing = false;
+    }
+  }
+
+  Future<void> _restoreSession() async {
+    try {
+      final restored = await restoreServerSession();
+      if (mounted) {
+        setState(() {
+          _user = restored;
+          _initializing = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _user = null;
+          _initializing = false;
+        });
+      }
+    }
   }
 
   void _handleLoginSuccess(Map<String, dynamic> userData) {
     setState(() {
       _user = userData;
+      _initializing = false;
     });
   }
 
@@ -70,18 +103,83 @@ class _BPassAppState extends State<BPassApp> {
     if (!mounted) return;
     setState(() {
       _user = null;
+      _initializing = false;
     });
+  }
+
+  Widget _buildSplash() {
+    return Scaffold(
+      backgroundColor: AppTheme.darkSurface,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 60,
+              height: 60,
+              decoration: BoxDecoration(
+                color: AppTheme.primary,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(
+                Icons.directions_transit,
+                color: Colors.white,
+                size: 32,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'BorderPass',
+              style: TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.w900,
+                color: Colors.white,
+                letterSpacing: -0.4,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Unified Transit Clearance',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Color(0xFF94A3B8),
+              ),
+            ),
+            const SizedBox(height: 28),
+            const SizedBox(
+              width: 24,
+              height: 24,
+              child: CircularProgressIndicator(
+                color: AppTheme.primary,
+                strokeWidth: 2.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final String currentKey = _initializing
+        ? 'splash'
+        : (_user == null
+            ? 'auth'
+            : 'main_${_user!['id'] ?? _user!['activeVehicle']}');
+
     return MaterialApp(
       title: 'BorderPass',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
-      home: _user == null
-          ? AuthScreen(onLoginSuccess: _handleLoginSuccess)
-          : MainScaffold(user: _user!, onLogout: _handleLogout),
+      home: KeyedSubtree(
+        key: ValueKey(currentKey),
+        child: _initializing
+            ? _buildSplash()
+            : (_user == null
+                ? AuthScreen(onLoginSuccess: _handleLoginSuccess)
+                : MainScaffold(user: _user!, onLogout: _handleLogout)),
+      ),
     );
   }
 }

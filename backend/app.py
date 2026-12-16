@@ -14,7 +14,12 @@ import time
 import mysql.connector
 import datetime
 from werkzeug.security import check_password_hash, generate_password_hash
-from tax_calculator import calculate_interstate_tax, get_state_statutory_act, OFFICIAL_GOVT_TAX_RATES
+from tax_calculator import (
+    calculate_interstate_tax,
+    get_state_statutory_act,
+    OFFICIAL_GOVT_TAX_RATES,
+    STATE_TAX_DATASET_PATH,
+)
 
 app = Flask(__name__)
 # Enable credentialed CORS for cookie/bearer web & mobile clients
@@ -1181,6 +1186,17 @@ def analyze_route():
         "tax_breakdown": tax_breakdown,
         "vehicle_type": truck_type
     })
+
+@app.route('/api/tax-rates/dataset', methods=['GET'])
+def download_state_tax_dataset():
+    if not STATE_TAX_DATASET_PATH.is_file():
+        return jsonify({"error": "28-state tax dataset file not found"}), 404
+    return send_file(
+        str(STATE_TAX_DATASET_PATH),
+        mimetype='text/csv',
+        as_attachment=True,
+        download_name='borderpass_28_state_tax_rates.csv',
+    )
 
 @app.route('/api/auth/signup', methods=['POST'])
 def signup():

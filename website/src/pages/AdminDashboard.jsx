@@ -12,7 +12,8 @@ import {
   reviewAdminDocument,
   adminVehicleAction,
   updateAdminTaxRate,
-  fetchDocumentFile
+  fetchDocumentFile,
+  getStateTaxDatasetUrl
 } from '../services/api';
 
 const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded = false }) => {
@@ -821,10 +822,18 @@ const AdminDashboard = ({ adminUser, onLogout, initialTab = 'overview', embedded
               =================================================================== */}
           {activeTab === 'taxes' && (
             <div>
-              <div style={{ marginBottom: '24px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap', marginBottom: '24px' }}>
                 <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
                   State commercial vehicle entry taxes governed by State Motor Vehicle Taxation Acts. Changes update live calculations across the platform.
                 </p>
+                <a
+                  href={getStateTaxDatasetUrl()}
+                  download="borderpass_28_state_tax_rates.csv"
+                  className="btn btn-secondary btn-sm"
+                  style={{ textDecoration: 'none', whiteSpace: 'nowrap' }}
+                >
+                  <Download size={14} /> Download Tax Dataset (CSV)
+                </a>
               </div>
 
               <div className="data-table-container">

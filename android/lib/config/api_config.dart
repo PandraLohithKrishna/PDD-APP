@@ -9,6 +9,8 @@ class ApiConfig {
   static const String _dartDefineBaseUrl =
       String.fromEnvironment('API_BASE_URL');
   static const String _dartDefineEnv = String.fromEnvironment('API_ENV');
+  static const String _dartDefineWebBaseUrl =
+      String.fromEnvironment('WEB_BASE_URL');
 
   static String get baseUrl => resolveBaseUrl(
         explicitUrl: _dartDefineBaseUrl,
@@ -72,5 +74,62 @@ class ApiConfig {
     }
 
     return isRelease ? productionBaseUrl : emulatorBaseUrl;
+  }
+
+  /// Resolves the web origin hosting `/verify/<vehicleNo>` for QR scans.
+  /// Mirrors `QRScanner.jsx` (`resolveQrOrigin`): when running locally,
+  /// uses the laptop's LAN/Hotspot IP from `/api/network-info` on port 5173
+  /// so Google Lens on any phone on the same Wi-Fi/hotspot opens the verifier page.
+  static String resolveVerifyWebOrigin({
+    String? explicitWebUrl,
+    String? apiBaseUrl,
+    String? lanIp,
+  }) {
+    final trimmedWeb = (explicitWebUrl ?? '').trim();
+    if (trimmedWeb.isNotEmpty) {
+      return trimmedWeb.replaceAll(RegExp(r'/+$'), '');
+    }
+
+    final apiUri = Uri.tryParse((apiBaseUrl ?? baseUrl).trim());
+    final trimmedLan = (lanIp ?? '').trim();
+    if (trimmedLan.isNotEmpty &&
+        trimmedLan != '127.0.0.1' &&
+        trimmedLan != 'localhost' &&
+        (apiUri == null || apiUri.scheme == 'http')) {
+      return 'http://$trimmedLan:5173';
+    }
+
+    if (apiUri != null && apiUri.scheme == 'http' && apiUri.host.isNotEmpty) {
+      final host = apiUri.host == '10.0.2.2' ? 'localhost' : apiUri.host;
+      return 'http://$host:5173';
+    }
+
+    if (apiUri != null && apiUri.scheme == 'https' && apiUri.host.isNotEmpty) {
+      return 'https://${apiUri.host}${apiUri.hasPort ? ':${apiUri.port}' : ''}';
+    }
+
+    return 'http://localhost:5173';
+  }
+
+  /// Builds the exact same `/verify/<VEHICLE>?token=<TOKEN>` URL encoded by the website QR.
+  static String buildQrVerifyUrl({
+    required String vehicleNo,
+    String? passToken,
+    String? lanIp,
+    String? explicitWebUrl,
+    String? apiBaseUrl,
+  }) {
+    final cleanPlate = vehicleNo.trim().toUpperCase();
+    final encodedPlate = Uri.encodeComponent(cleanPlate);
+    final origin = resolveVerifyWebOrigin(
+      explicitWebUrl: explicitWebUrl ?? _dartDefineWebBaseUrl,
+      apiBaseUrl: apiBaseUrl ?? baseUrl,
+      lanIp: lanIp,
+    );
+    final trimmedToken = (passToken ?? '').trim();
+    final query = trimmedToken.isNotEmpty
+        ? '?token=${Uri.encodeQueryComponent(trimmedToken)}'
+        : '';
+    return '$origin/verify/$encodedPlate$query';
   }
 }
